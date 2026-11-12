@@ -54,9 +54,37 @@ async function encryptTokens(env: Env, ownerId: string, tokens: unknown): Promis
   return btoa(String.fromCharCode(...combined));
 }
 
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function authenticateDevice(request: Request, env: Env): Promise<string | null> {
+  const header = request.headers.get("authorization") || "";
+  const match = /^Bearer ([A-Za-z0-9_-]{40,})$/.exec(header);
+  if (!match) return null;
+  const tokenHash = await sha256Hex(match[1]);
+  const device = await env.DB.prepare(
+    "SELECT device_id FROM sentry_devices WHERE token_hash = ? AND revoked_at IS NULL",
+  ).bind(tokenHash).first<{ device_id: string }>();
+  return device?.device_id ?? null;
+}
+
+async function registerDevice(env: Env): Promise<Response> {
+  const deviceId = crypto.randomUUID();
+  const deviceToken = randomToken(48);
+  const tokenHash = await sha256Hex(deviceToken);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO sentry_devices (device_id, token_hash, created_at, revoked_at) VALUES (?, ?, ?, NULL)",
+  ).bind(deviceId, tokenHash, now).run();
+  return json({ device_id: deviceId, device_token: deviceToken }, 201);
+}
+
 async function handleStart(request: Request, env: Env): Promise<Response> {
+  const ownerId = await authenticateDevice(request, env);
+  if (!ownerId) return json({ error: "device_auth_required" }, 401);
   const state = randomToken();
-  const ownerId = crypto.randomUUID();
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
   await env.DB.prepare(
     "INSERT INTO sentry_oauth_states (state, owner_id, expires_at) VALUES (?, ?, ?)",
@@ -127,6 +155,14 @@ export default {
     try {
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "SentryAlert API" });
+      }
+      if (request.method === "POST" && url.pathname === "/v1/devices") {
+        return await registerDevice(env);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/me") {
+        const deviceId = await authenticateDevice(request, env);
+        if (!deviceId) return json({ error: "device_auth_required" }, 401);
+        return json({ device_id: deviceId, authenticated: true });
       }
       if (request.method === "GET" && url.pathname === "/oauth/start") {
         if (!env.TESLA_CLIENT_ID || !env.TESLA_CLIENT_SECRET || !env.TESLA_REDIRECT_URI || !env.TESLA_AUDIENCE || !env.CENTRYALERT_ENCRYPTION_KEY) {
