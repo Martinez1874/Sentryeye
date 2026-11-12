@@ -1,0 +1,111 @@
+package com.centryalert
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Device credential storage protected by an AES-GCM key held in Android Keystore.
+ * The raw device bearer token is never written to disk in plaintext.
+ */
+object DeviceAuth {
+    private const val API = "https://centryalert-api.jose-martinez1874.workers.dev"
+    private const val PREFS = "sentry_secure"
+    private const val TOKEN = "device_token_enc"
+    private const val KEY_ALIAS = "sentryalert_device_key"
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun saveToken(context: Context, token: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val packed = cipher.iv + encrypted
+        val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(TOKEN, encoded).apply()
+    }
+
+    private fun readToken(context: Context): String? {
+        val encoded = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TOKEN, null) ?: return null
+        return try {
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            val iv = packed.copyOfRange(0, 12)
+            val ciphertext = packed.copyOfRange(12, packed.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun request(url: String, method: String, bearer: String? = null): HttpURLConnection {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 20000
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/json")
+            if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
+        }
+        return connection
+    }
+
+    private fun register(context: Context): String {
+        val connection = request("$API/v1/devices", "POST").apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write("{}".toByteArray()) }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code != 201) throw IllegalStateException("No se pudo registrar el dispositivo (HTTP $code)")
+            val token = JSONObject(body).getString("device_token")
+            saveToken(context, token)
+            return token
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun startTeslaAuthorization(context: Context): String {
+        val token = readToken(context) ?: register(context)
+        val connection = request("$API/oauth/start", "GET", token)
+        try {
+            val code = connection.responseCode
+            val location = connection.getHeaderField("Location")
+            if (code !in 300..399 || location.isNullOrBlank()) {
+                throw IllegalStateException("El servidor no ha podido iniciar la autorización (HTTP $code)")
+            }
+            return location
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
