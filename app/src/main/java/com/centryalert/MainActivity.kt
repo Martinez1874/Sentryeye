@@ -179,6 +179,20 @@ class MainActivity : ComponentActivity() {
 
 
 @Composable
+private fun EyeLogo(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(size)) {
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+        val radius = this.size.minDimension * 0.34f
+        drawCircle(color = Red.copy(alpha = 0.18f), radius = radius * 1.55f, center = androidx.compose.ui.geometry.Offset(cx, cy))
+        drawCircle(color = Red, radius = radius * 1.25f, center = androidx.compose.ui.geometry.Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()))
+        drawCircle(brush = Brush.radialGradient(listOf(Color(0xFFFFF1F1), Color(0xFFFF252B), Color(0xFF650006)), center = androidx.compose.ui.geometry.Offset(cx - radius * .22f, cy - radius * .22f), radius = radius * 1.25f), radius = radius, center = androidx.compose.ui.geometry.Offset(cx, cy))
+        drawCircle(color = Color.White.copy(alpha = .8f), radius = radius * .16f, center = androidx.compose.ui.geometry.Offset(cx - radius * .28f, cy - radius * .3f))
+        drawArc(color = Color.White, startAngle = 205f, sweepAngle = 130f, useCenter = false, topLeft = androidx.compose.ui.geometry.Offset(cx - radius * 1.9f, cy - radius * 1.55f), size = androidx.compose.ui.geometry.Size(radius * 3.8f, radius * 2.4f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+    }
+}
+
+@Composable
 private fun SentrySplashScreen() {
     Box(
         modifier = Modifier.fillMaxSize().background(
