@@ -1,6 +1,9 @@
 package com.centryalert
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -18,6 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Red = Color(0xFFE82127)
 private val Bg = Color(0xFF080A0C)
@@ -33,6 +40,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun SentryAlertApp() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var linking by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("Inicio") }
     var model by remember { mutableStateOf("Model S") }
     var paint by remember { mutableStateOf("Rojo") }
@@ -56,7 +66,23 @@ class MainActivity : ComponentActivity() {
                     Text("Alert", color = Red, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 }
                 when(tab) {
-                    "Inicio" -> HomeScreen(model, connected, threshold) { tab = "Ajustes" }
+                    "Inicio" -> HomeScreen(model, connected, threshold) {
+                        if (!linking) {
+                            scope.launch {
+                                linking = true
+                                try {
+                                    val authorizationUrl = withContext(Dispatchers.IO) {
+                                        DeviceAuth.startTeslaAuthorization(context)
+                                    }
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authorizationUrl)))
+                                } catch (error: Exception) {
+                                    Toast.makeText(context, error.message ?: "No se pudo iniciar la conexión Tesla", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    linking = false
+                                }
+                            }
+                        }
+                    }
                     "Alertas" -> AlertsScreen()
                     "Historial" -> HistoryScreen()
                     else -> SettingsScreen(model, { model = it }, paint, { paint = it }, theme, { theme = it }, connected, { connected = it }, threshold, { threshold = it }, alerts, { alerts = it })
