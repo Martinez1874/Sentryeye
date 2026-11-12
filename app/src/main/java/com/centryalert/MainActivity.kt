@@ -52,21 +52,48 @@ class MainActivity : ComponentActivity() {
     var connected by remember { mutableStateOf(false) }
     var threshold by remember { mutableIntStateOf(20) }
     var alerts by remember { mutableStateOf(mapOf("Seguridad" to true, "Carga" to true, "Batería baja" to true, "Puertas y ventanas" to true)) }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Panel)) {
-        Scaffold(containerColor = Bg, bottomBar = {
-            NavigationBar(containerColor = Color(0xFF101316)) {
-                listOf("Inicio", "Alertas", "Historial", "Ajustes").forEach { name ->
-                    NavigationBarItem(selected = tab == name, onClick = { tab = name },
-                        icon = { Icon(when(name) { "Inicio" -> Icons.Default.Home; "Alertas" -> Icons.Default.Notifications; "Historial" -> Icons.Default.History; else -> Icons.Default.Settings }, null) },
-                        label = { Text(name) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Red, selectedTextColor = Red, indicatorColor = Panel))
-                }
-            }
-        }) { pad ->
-            Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Scaffold(
+            containerColor = Bg,
+            topBar = {
+                Row(
+                    Modifier.fillMaxWidth().background(Bg).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("◉  Sentry", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text("Alert", color = Red, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 }
+            },
+            bottomBar = {
+                NavigationBar(containerColor = Color(0xFF101316)) {
+                    listOf("Inicio", "Alertas", "Historial", "Ajustes").forEach { name ->
+                        NavigationBarItem(
+                            selected = tab == name,
+                            onClick = { tab = name },
+                            icon = {
+                                Icon(when(name) {
+                                    "Inicio" -> Icons.Default.Home
+                                    "Alertas" -> Icons.Default.Notifications
+                                    "Historial" -> Icons.Default.History
+                                    else -> Icons.Default.Settings
+                                }, contentDescription = name)
+                            },
+                            label = { Text(name) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Red, selectedTextColor = Red,
+                                indicatorColor = Panel
+                            )
+                        )
+                    }
+                }
+            }
+        ) { padding ->
+            Box(
+                Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+                    .imePadding()
+            ) {
                 when(tab) {
                     "Inicio" -> HomeScreen(model, connected, threshold) {
                         if (!linking) {
@@ -87,7 +114,11 @@ class MainActivity : ComponentActivity() {
                     }
                     "Alertas" -> AlertsScreen()
                     "Historial" -> HistoryScreen()
-                    else -> SettingsScreen(model, { model = it }, paint, { paint = it }, theme, { theme = it }, connected, { connected = it }, threshold, { threshold = it }, alerts, { alerts = it })
+                    else -> SettingsScreen(
+                        model, { model = it }, paint, { paint = it }, theme, { theme = it },
+                        connected, { connected = it }, threshold, { threshold = it },
+                        alerts, { alerts = it }
+                    )
                 }
             }
         }
@@ -98,36 +129,94 @@ class MainActivity : ComponentActivity() {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(18.dp)).padding(16.dp), content = content)
 }
 @Composable fun HomeScreen(model: String, connected: Boolean, threshold: Int, onSetup: () -> Unit) {
-    Text("$model", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-    Text(if(connected) "Conectado · datos de demostración" else "Sin vincular · modo de configuración", color = if(connected) Green else Muted)
-    PanelCard {
-        Text("◉", color = Red, fontSize = 48.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Text("Vista previa del vehículo", color = Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("▰  78 %", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("402 km\nAutonomía ilustrativa", color = Muted)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Text(model, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (connected) "Conectado · verificando datos" else "Sin vincular · modo de configuración",
+                color = if (connected) Green else Muted
+            )
         }
-        LinearProgressIndicator(progress = { .78f }, modifier = Modifier.fillMaxWidth(), color = Green, trackColor = Color.DarkGray)
+        item {
+            PanelCard {
+                Text("◉", color = Red, fontSize = 48.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("Vista previa del vehículo", color = Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("—  -- %", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text("Autonomía\nSin datos", color = Muted)
+                }
+                Text("Los datos aparecerán al conectar el vehículo", color = Muted, fontSize = 12.sp)
+            }
+        }
+        item {
+            PanelCard {
+                Text("Conexión Tesla", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                    if (connected) "Cuenta autorizada. La lectura del vehículo se está preparando."
+                    else "Vincula tu cuenta Tesla para empezar.",
+                    color = Muted
+                )
+                Button(
+                    onClick = onSetup,
+                    enabled = !connected,
+                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (connected) "Cuenta vinculada" else "Vincular cuenta Tesla") }
+            }
+        }
+        item {
+            PanelCard {
+                Text("Carga", color = Muted)
+                Text("Sin datos del vehículo", color = Color.White)
+            }
+        }
+        item {
+            PanelCard {
+                Text("Seguridad", color = Muted)
+                Text("Sin datos del vehículo", color = Color.White)
+            }
+        }
+        item {
+            Text("Umbral de batería baja configurado: $threshold %", color = Muted, fontSize = 12.sp)
+            Text("Las cifras de batería y autonomía no se inventan: aparecerán cuando exista conexión real.", color = Muted, fontSize = 12.sp)
+        }
+        item { Spacer(Modifier.height(12.dp)) }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PanelCard { Text("Carga", color = Muted); Text("En reposo", color = Color.White) }
-        PanelCard { Text("Seguridad", color = Muted); Text("Estado pendiente", color = Color.White) }
-    }
-    PanelCard {
-        Text(if(connected) "Cuenta Tesla vinculada (estado local)" else "Conecta tu cuenta Tesla", color = Color.White, fontWeight = FontWeight.Bold)
-        Button(onClick = onSetup, colors = ButtonDefaults.buttonColors(containerColor = Red), modifier = Modifier.fillMaxWidth()) { Text("Vincular cuenta Tesla") }
-    }
-    Text("Nota: los valores visibles son demostrativos, no datos reales del vehículo.", color = Muted, fontSize = 11.sp)
 }
 @Composable fun AlertsScreen() {
-    listOf("Carga iniciada", "Carga finalizada", "Vehículo bloqueado", "Batería baja").forEachIndexed { i, s ->
-        PanelCard { Text(s, color = Color.White, fontWeight = FontWeight.Bold); Text("Ejemplo visual · sin evento real", color = Muted) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item { Text("Alertas", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        items(listOf("Seguridad", "Carga", "Batería baja", "Puertas y ventanas")) { name ->
+            PanelCard {
+                Text(name, color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Los avisos aparecerán cuando la conexión con Tesla esté activa.", color = Muted)
+            }
+        }
     }
 }
 @Composable fun HistoryScreen() {
-    PanelCard { Text("Todavía no hay eventos reales", color = Color.White); Text("Cuando la integración esté activa, aquí aparecerán los avisos recibidos.", color = Muted) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        item {
+            PanelCard {
+                Text("Historial", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Todavía no hay eventos reales. Cuando se reciban alertas, aparecerán aquí.", color = Muted)
+            }
+        }
+    }
 }
+
 @Composable fun SettingsScreen(model: String, setModel: (String)->Unit, paint: String, setPaint: (String)->Unit, theme: String, setTheme: (String)->Unit, connected: Boolean, setConnected:(Boolean)->Unit, threshold:Int, setThreshold:(Int)->Unit, alerts:Map<String,Boolean>, setAlerts:(Map<String,Boolean>)->Unit) {
     LazyColumn {
         item { Text("Personalización", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
