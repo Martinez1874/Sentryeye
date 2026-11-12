@@ -9,6 +9,7 @@ export interface Env {
 
 const TESLA_AUTHORIZE = "https://auth.tesla.com/oauth2/v3/authorize";
 const TESLA_TOKEN = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token";
+const APP_CALLBACK = "sentryalert://oauth/callback";
 const SCOPES = "openid offline_access vehicle_device_data";
 
 function json(data: unknown, status = 200): Response {
@@ -26,9 +27,20 @@ function html(title: string, message: string, status = 200): Response {
   });
 }
 
+function appReturnPage(result: "success" | "error"): Response {
+  const target = `${APP_CALLBACK}?result=${result}`;
+  const heading = result === "success" ? "SentryAlert conectado" : "No se pudo conectar Tesla";
+  const message = result === "success"
+    ? "La autorización se ha guardado. Volviendo a SentryAlert…"
+    : "La autorización no se ha completado. Vuelve a SentryAlert e inténtalo de nuevo.";
+  return new Response(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${heading}</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:24px;color:#171717"><h1>${heading}</h1><p>${message}</p><a href="${target}" style="display:inline-block;padding:14px 20px;background:#e82127;color:white;border-radius:8px;text-decoration:none">Abrir SentryAlert</a><script>window.location.href="${target}";</script></body></html>`, {
+    status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
 function randomToken(bytes = 32): string {
   const data = crypto.getRandomValues(new Uint8Array(bytes));
-  return btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return btoa(String.fromCharCode(...data)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
 }
 
 function decodeBase64(value: string): Uint8Array {
@@ -103,7 +115,7 @@ async function handleStart(request: Request, env: Env): Promise<Response> {
 async function handleCallback(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const providerError = url.searchParams.get("error");
-  if (providerError) return html("Autorización cancelada", "Tesla no ha autorizado el acceso. Puedes cerrar esta ventana.", 400);
+  if (providerError) return appReturnPage("error");
 
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -131,8 +143,7 @@ async function handleCallback(request: Request, env: Env): Promise<Response> {
   });
   const tokenData = await tokenResponse.json() as Record<string, unknown>;
   if (!tokenResponse.ok || typeof tokenData.access_token !== "string") {
-    // Never log or return provider payloads: they can contain sensitive details.
-    return html("No se pudo completar la conexión", "Tesla no ha podido emitir los tokens. Revisa la configuración del servidor e inténtalo de nuevo.", 502);
+    return appReturnPage("error");
   }
 
   const encrypted = await encryptTokens(env, session.owner_id, tokenData);
@@ -146,7 +157,22 @@ async function handleCallback(request: Request, env: Env): Promise<Response> {
        updated_at = excluded.updated_at`,
   ).bind(session.owner_id, encrypted, now + expiresIn, now).run();
 
-  return html("SentryAlert conectado", "La autorización de Tesla se ha recibido y los tokens se han guardado cifrados. Ya puedes cerrar esta ventana.");
+  return appReturnPage("success");
+}
+
+async function handleTeslaStatus(request: Request, env: Env): Promise<Response> {
+  const ownerId = await authenticateDevice(request, env);
+  if (!ownerId) return json({ error: "device_auth_required" }, 401);
+  const credential = await env.DB.prepare(
+    "SELECT updated_at, access_expires_at FROM sentry_tesla_credentials WHERE owner_id = ?",
+  ).bind(ownerId).first<{ updated_at: number; access_expires_at: number }>();
+  if (!credential) return json({ linked: false, vehicle_data_available: false });
+  return json({
+    linked: true,
+    vehicle_data_available: false,
+    authorized_at: credential.updated_at,
+    access_token_expires_at: credential.access_expires_at,
+  });
 }
 
 export default {
@@ -163,6 +189,9 @@ export default {
         const deviceId = await authenticateDevice(request, env);
         if (!deviceId) return json({ error: "device_auth_required" }, 401);
         return json({ device_id: deviceId, authenticated: true });
+      }
+      if (request.method === "GET" && url.pathname === "/v1/tesla/status") {
+        return await handleTeslaStatus(request, env);
       }
       if (request.method === "GET" && url.pathname === "/oauth/start") {
         if (!env.TESLA_CLIENT_ID || !env.TESLA_CLIENT_SECRET || !env.TESLA_REDIRECT_URI || !env.TESLA_AUDIENCE || !env.CENTRYALERT_ENCRYPTION_KEY) {
