@@ -35,13 +35,22 @@ private val Muted = Color(0xFF9AA1A8)
 private val Green = Color(0xFF32D26A)
 
 class MainActivity : ComponentActivity() {
+    private var oauthReturn by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SentryAlertApp() }
+        oauthReturn = intent?.data?.scheme == "sentryalert"
+        setContent { SentryAlertApp(oauthReturn) { oauthReturn = false } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        oauthReturn = intent.data?.scheme == "sentryalert"
     }
 }
 
-@Composable fun SentryAlertApp() {
+@Composable fun SentryAlertApp(oauthReturn: Boolean = false, onOAuthReturnHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var linking by remember { mutableStateOf(false) }
@@ -50,8 +59,28 @@ class MainActivity : ComponentActivity() {
     var paint by remember { mutableStateOf("Rojo") }
     var theme by remember { mutableStateOf("Oscuro") }
     var connected by remember { mutableStateOf(false) }
+    var checkingConnection by remember { mutableStateOf(true) }
     var threshold by remember { mutableIntStateOf(20) }
     var alerts by remember { mutableStateOf(mapOf("Seguridad" to true, "Carga" to true, "Batería baja" to true, "Puertas y ventanas" to true)) }
+
+    LaunchedEffect(Unit) {
+        checkingConnection = true
+        connected = withContext(Dispatchers.IO) { runCatching { DeviceAuth.isTeslaLinked(context) }.getOrDefault(false) }
+        checkingConnection = false
+    }
+    LaunchedEffect(oauthReturn) {
+        if (oauthReturn) {
+            checkingConnection = true
+            connected = withContext(Dispatchers.IO) { runCatching { DeviceAuth.isTeslaLinked(context) }.getOrDefault(false) }
+            checkingConnection = false
+            Toast.makeText(
+                context,
+                if (connected) "Cuenta Tesla vinculada correctamente" else "No se ha podido confirmar la vinculación con Tesla",
+                Toast.LENGTH_LONG
+            ).show()
+            onOAuthReturnHandled()
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Panel)) {
         Scaffold(
@@ -62,8 +91,7 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("◉  Sentry", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Text("Alert", color = Red, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text("◉  SentryAlert", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 }
             },
             bottomBar = {
@@ -95,7 +123,7 @@ class MainActivity : ComponentActivity() {
                     .imePadding()
             ) {
                 when(tab) {
-                    "Inicio" -> HomeScreen(model, connected, threshold) {
+                    "Inicio" -> HomeScreen(model, connected, threshold, checkingConnection) {
                         if (!linking) {
                             scope.launch {
                                 linking = true
@@ -128,7 +156,7 @@ class MainActivity : ComponentActivity() {
 @Composable fun PanelCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(18.dp)).padding(16.dp), content = content)
 }
-@Composable fun HomeScreen(model: String, connected: Boolean, threshold: Int, onSetup: () -> Unit) {
+@Composable fun HomeScreen(model: String, connected: Boolean, threshold: Int, checkingConnection: Boolean, onSetup: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -137,7 +165,11 @@ class MainActivity : ComponentActivity() {
         item {
             Text(model, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (connected) "Conectado · verificando datos" else "Sin vincular · modo de configuración",
+                when {
+                    checkingConnection -> "Comprobando cuenta Tesla…"
+                    connected -> "Cuenta Tesla vinculada · vehículo sin lectura"
+                    else -> "Sin vincular · modo de configuración"
+                },
                 color = if (connected) Green else Muted
             )
         }
@@ -157,13 +189,16 @@ class MainActivity : ComponentActivity() {
             PanelCard {
                 Text("Conexión Tesla", color = Color.White, fontWeight = FontWeight.Bold)
                 Text(
-                    if (connected) "Cuenta autorizada. La lectura del vehículo se está preparando."
-                    else "Vincula tu cuenta Tesla para empezar.",
+                    when {
+                        checkingConnection -> "Comprobando la autorización guardada en el servidor…"
+                        connected -> "Cuenta Tesla autorizada. La lectura de datos del vehículo todavía no está implementada."
+                        else -> "Vincula tu cuenta Tesla para empezar."
+                    },
                     color = Muted
                 )
                 Button(
                     onClick = onSetup,
-                    enabled = !connected,
+                    enabled = !connected && !checkingConnection,
                     colors = ButtonDefaults.buttonColors(containerColor = Red),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (connected) "Cuenta vinculada" else "Vincular cuenta Tesla") }
@@ -260,9 +295,8 @@ class MainActivity : ComponentActivity() {
         } }
         item { PanelCard {
             Text("Cuenta Tesla", color = Color.White, fontWeight = FontWeight.Bold)
-            Text(if(connected) "Estado local: marcada como conectada (demostración)" else "Pendiente de configuración OAuth", color = Muted)
-            Button(onClick = { setConnected(false) }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Desvincular / reiniciar estado") }
-            Text("La vinculación real se habilitará al configurar Client ID, callback y Worker.", color = Muted, fontSize = 11.sp)
+            Text(if (connected) "Cuenta Tesla vinculada y confirmada por el servidor." else "Cuenta Tesla sin vincular.", color = Muted)
+            Text("La lectura de batería, autonomía y estado del vehículo se implementará en la siguiente fase.", color = Muted, fontSize = 11.sp)
         } }
     }
 }
