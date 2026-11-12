@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 
 private val Red = Color(0xFFE82127)
 private val Bg = Color(0xFF080A0C)
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var linking by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
     var tab by remember { mutableStateOf("Inicio") }
     var model by remember { mutableStateOf("Model S") }
     var paint by remember { mutableStateOf("Rojo") }
@@ -63,6 +66,10 @@ class MainActivity : ComponentActivity() {
     var threshold by remember { mutableIntStateOf(20) }
     var alerts by remember { mutableStateOf(mapOf("Seguridad" to true, "Carga" to true, "Batería baja" to true, "Puertas y ventanas" to true)) }
 
+    LaunchedEffect(Unit) {
+        delay(5_000)
+        showSplash = false
+    }
     LaunchedEffect(Unit) {
         checkingConnection = true
         connected = withContext(Dispatchers.IO) { runCatching { DeviceAuth.isTeslaLinked(context) }.getOrDefault(false) }
@@ -83,7 +90,9 @@ class MainActivity : ComponentActivity() {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Panel)) {
-        Scaffold(
+        if (showSplash) {
+            SentrySplashScreen()
+        } else Scaffold(
             containerColor = Bg,
             topBar = {
                 Row(
@@ -153,6 +162,58 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+
+@Composable
+private fun SentrySplashScreen() {
+    Box(
+        modifier = Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF050607), Color(0xFF15191D), Color(0xFF050607)))
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth().padding(28.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("◉", color = Red, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(10.dp))
+                Text("Sentry", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Text("Alert", color = Red, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(34.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth().height(210.dp)
+                    .background(Panel, RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.DirectionsCar,
+                        contentDescription = "Ilustración de vehículo",
+                        tint = Color(0xFFE6E8EA),
+                        modifier = Modifier.size(124.dp)
+                    )
+                    Text("TESLA VEHICLE MONITOR", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            Text("Protección y alertas inteligentes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Text("Preparando SentryAlert…", color = Muted, fontSize = 14.sp)
+            Spacer(Modifier.height(22.dp))
+            LinearProgressIndicator(
+                modifier = Modifier.width(150.dp),
+                color = Red,
+                trackColor = Color(0xFF34383D)
+            )
+        }
+        Text("SENTRYALERT", color = Color(0xFF70777E), fontSize = 10.sp, letterSpacing = 3.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp))
+    }
+}
+
 @Composable fun PanelCard(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).background(Panel, RoundedCornerShape(18.dp)).padding(16.dp), content = content)
 }
@@ -167,7 +228,7 @@ class MainActivity : ComponentActivity() {
             Text(
                 when {
                     checkingConnection -> "Comprobando cuenta Tesla…"
-                    connected -> "Cuenta Tesla vinculada · vehículo sin lectura"
+                    connected -> "Cuenta Tesla autorizada · datos del vehículo pendientes"
                     else -> "Sin vincular · modo de configuración"
                 },
                 color = if (connected) Green else Muted
@@ -191,7 +252,7 @@ class MainActivity : ComponentActivity() {
                 Text(
                     when {
                         checkingConnection -> "Comprobando la autorización guardada en el servidor…"
-                        connected -> "Cuenta Tesla autorizada. La lectura de datos del vehículo todavía no está implementada."
+                        connected -> "Autorización Tesla confirmada. La integración de telemetría aún está pendiente; por eso no mostramos batería ni autonomía."
                         else -> "Vincula tu cuenta Tesla para empezar."
                     },
                     color = Muted
@@ -295,8 +356,8 @@ class MainActivity : ComponentActivity() {
         } }
         item { PanelCard {
             Text("Cuenta Tesla", color = Color.White, fontWeight = FontWeight.Bold)
-            Text(if (connected) "Cuenta Tesla vinculada y confirmada por el servidor." else "Cuenta Tesla sin vincular.", color = Muted)
-            Text("La lectura de batería, autonomía y estado del vehículo se implementará en la siguiente fase.", color = Muted, fontSize = 11.sp)
+            Text(if (connected) "Autorización Tesla confirmada." else "Cuenta Tesla sin vincular.", color = Muted)
+            Text("La lectura de batería, autonomía, carga y seguridad aún está pendiente de integrar con la API de vehículos Tesla. No se muestran valores ficticios.", color = Muted, fontSize = 12.sp)
         } }
     }
 }
