@@ -5,7 +5,7 @@ compatibility_date = "2026-11-12"
 [[d1_databases]]
 binding = "DB"
 database_name = "centryalert-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "d5a0e322-1f60-482a-b12a-228965301ad0"
 migrations_dir = "migrations"
 
 [vars]
