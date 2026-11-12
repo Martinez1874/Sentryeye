@@ -1,4 +1,4 @@
-# CentryAlert
+# SentryAlert
 Aplicación Android comunitaria para consultar información y recibir avisos de vehículos Tesla mediante autorización individual de cada propietario.
 
 ## Estado
