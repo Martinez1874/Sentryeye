@@ -1,7 +1,7 @@
-# Plan de pruebas y compatibilidad — CentryAlert / Model S 2017
+# Plan de pruebas y compatibilidad — SentryAlert / Model S 2017
 
 ## Datos comunicados por el propietario
-- Aplicación: CentryAlert
+- Aplicación: SentryAlert
 - Client ID público: `6fb59113-a49f-4c9a-8416-934614db0cca`
 - Vehículo: Tesla Model S, año 2017
 - Ordenador indicado: Intel Atom / MCU2
