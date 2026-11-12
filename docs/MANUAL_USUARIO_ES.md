@@ -1,4 +1,4 @@
-# Manual de usuario CentryAlert (versión de preparación)
+# Manual de usuario SentryAlert (versión de preparación)
 
 > **Estado actual:** la versión 0.1.0-dev del repositorio es un prototipo de interfaz. Todavía no implementa el inicio de sesión OAuth ni las llamadas a Fleet API; por tanto, aún no puede vincular vehículos ni emitir alertas reales. Este manual describe el proceso previsto y se actualizará cuando la integración esté probada.
 
@@ -8,25 +8,25 @@
 - [Third-Party Tokens: autorización de propietarios](https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens)
 - [Autenticación y scopes](https://developer.tesla.com/docs/fleet-api/authentication/overview)
 - [Revocar permisos de aplicaciones](https://auth.tesla.com/user/revoke/consent)
-- [Repositorio CentryAlert](https://github.com/Martinez1874/CentryAlert)
-- [Compilaciones APK](https://github.com/Martinez1874/CentryAlert/actions)
+- [Repositorio SentryAlert](https://github.com/Martinez1874/SentryAlert)
+- [Compilaciones APK](https://github.com/Martinez1874/SentryAlert/actions)
 
 ## Para cada propietario
 1. Instala el APK distribuido por el administrador desde el canal privado verificado.
-2. Abre CentryAlert y pulsa **Vincular cuenta Tesla**.
+2. Abre SentryAlert y pulsa **Vincular cuenta Tesla**.
 3. Inicia sesión solamente en el dominio oficial de Tesla que abra el flujo OAuth.
 4. Completa la autenticación multifactor si Tesla la solicita.
 5. Revisa los permisos y autoriza la aplicación.
-6. Vuelve a CentryAlert y comprueba el estado de conexión.
+6. Vuelve a SentryAlert y comprueba el estado de conexión.
 7. En **Ajustes**, selecciona modelo, color, tema y umbral de batería.
 8. En Android, abre Información de la aplicación → Notificaciones y permite las notificaciones y su visualización en pantalla bloqueada.
 9. En Batería, permite actividad en segundo plano o selecciona Sin restricciones si el fabricante lo permite.
 10. Cuando la integración esté habilitada, realiza una prueba segura y comprueba el aviso y el Historial.
 
-**Seguridad:** nunca introduzcas tu contraseña Tesla en un formulario propio de CentryAlert ni compartas códigos MFA, tokens o capturas con datos personales. Cada usuario concede su propio consentimiento; no se comparten tokens entre usuarios.
+**Seguridad:** nunca introduzcas tu contraseña Tesla en un formulario propio de SentryAlert ni compartas códigos MFA, tokens o capturas con datos personales. Cada usuario concede su propio consentimiento; no se comparten tokens entre usuarios.
 
 ## Notificaciones en pantalla bloqueada
-Android debe permitir las notificaciones de CentryAlert y su actividad en segundo plano. Algunos fabricantes limitan procesos para ahorrar batería. Incluso con permisos correctos, no se puede prometer que todos los eventos lleguen al instante: depende de la API, conectividad, ahorro energético y del mecanismo de actualización implementado. La app no sustituye a las alertas de seguridad oficiales del vehículo.
+Android debe permitir las notificaciones de SentryAlert y su actividad en segundo plano. Algunos fabricantes limitan procesos para ahorrar batería. Incluso con permisos correctos, no se puede prometer que todos los eventos lleguen al instante: depende de la API, conectividad, ahorro energético y del mecanismo de actualización implementado. La app no sustituye a las alertas de seguridad oficiales del vehículo.
 
 ## Personalización
 En **Ajustes → Personalización** se podrá seleccionar el modelo (Model S, Model 3, Model X, Model Y u otros incluidos en la versión), el color, el tema y el porcentaje de batería baja. Estos cambios son visuales y no alteran el vehículo.
@@ -48,4 +48,4 @@ Solicitar solamente scopes necesarios: `openid`, `offline_access` y `vehicle_dev
 - Las señales disponibles varían según vehículo, firmware, región y permisos.
 - Las notificaciones en segundo plano requieren implementación y pruebas Android reales.
 - Las tareas periódicas de Android no garantizan ejecución exacta ni entrega instantánea.
-- No utilizar CentryAlert como sistema de alarma, emergencia o seguridad crítica.
+- No utilizar SentryAlert como sistema de alarma, emergencia o seguridad crítica.
