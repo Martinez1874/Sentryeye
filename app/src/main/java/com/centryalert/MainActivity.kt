@@ -6,7 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas\nimport androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -96,11 +96,26 @@ class MainActivity : ComponentActivity() {
             containerColor = Bg,
             topBar = {
                 Row(
-                    Modifier.fillMaxWidth().background(Bg).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().background(Bg).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("◉  SentryAlert", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { tab = "Inicio" }) {
+                        Icon(Icons.Default.Menu, contentDescription = "Menú", tint = Color.White)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sentry", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text("Alert", color = Red, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(onClick = {
+                        scope.launch {
+                            checkingConnection = true
+                            connected = withContext(Dispatchers.IO) { runCatching { DeviceAuth.isTeslaLinked(context) }.getOrDefault(false) }
+                            checkingConnection = false
+                        }
+                    }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Actualizar", tint = Color.White)
+                    }
                 }
             },
             bottomBar = {
@@ -177,7 +192,7 @@ private fun SentrySplashScreen() {
             modifier = Modifier.fillMaxWidth().padding(28.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("◉", color = Red, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                EyeLogo(58.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Sentry", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Text("Alert", color = Red, fontSize = 34.sp, fontWeight = FontWeight.Bold)
@@ -236,7 +251,7 @@ private fun SentrySplashScreen() {
         }
         item {
             PanelCard {
-                Text("◉", color = Red, fontSize = 48.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                EyeLogo(76.dp, Modifier.align(Alignment.CenterHorizontally))
                 Text("Vista previa del vehículo", color = Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
