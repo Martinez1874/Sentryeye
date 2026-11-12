@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -196,9 +195,27 @@ class MainActivity : ComponentActivity() {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item { Text("Alertas", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
-        items(listOf("Seguridad", "Carga", "Batería baja", "Puertas y ventanas")) { name ->
+        item {
             PanelCard {
-                Text(name, color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Seguridad", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Los avisos aparecerán cuando la conexión con Tesla esté activa.", color = Muted)
+            }
+        }
+        item {
+            PanelCard {
+                Text("Carga", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Los avisos aparecerán cuando la conexión con Tesla esté activa.", color = Muted)
+            }
+        }
+        item {
+            PanelCard {
+                Text("Batería baja", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Los avisos aparecerán cuando la conexión con Tesla esté activa.", color = Muted)
+            }
+        }
+        item {
+            PanelCard {
+                Text("Puertas y ventanas", color = Color.White, fontWeight = FontWeight.Bold)
                 Text("Los avisos aparecerán cuando la conexión con Tesla esté activa.", color = Muted)
             }
         }
