@@ -28,11 +28,11 @@ private val Green = Color(0xFF32D26A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { CentryApp() }
+        setContent { SentryAlertApp() }
     }
 }
 
-@Composable fun CentryApp() {
+@Composable fun SentryAlertApp() {
     var tab by remember { mutableStateOf("Inicio") }
     var model by remember { mutableStateOf("Model S") }
     var paint by remember { mutableStateOf("Rojo") }
@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
         }) { pad ->
             Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("◉  Centry", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text("◉  Sentry", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text("Alert", color = Red, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 }
                 when(tab) {
