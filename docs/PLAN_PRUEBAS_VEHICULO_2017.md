@@ -1,52 +1,47 @@
-# Plan de integración y pruebas — Model S 2017
+# Plan de pruebas y compatibilidad — CentryAlert / Model S 2017
 
-## Perfil comunicado
+## Datos comunicados por el propietario
 - Aplicación: CentryAlert
 - Client ID público: `6fb59113-a49f-4c9a-8416-934614db0cca`
-- Vehículo de prueba: Model S, año 2017
-- Ordenador indicado: Intel Atom
+- Vehículo: Tesla Model S, año 2017
+- Ordenador indicado: Intel Atom / MCU2
 - Firmware indicado: 2026.38.6
-- Dominio/callback declarados: `josephkarlsen.sytes.net` y `https://josephkarlsen.sytes.net/oauth/callback`
+- Ajuste en pantalla: Allow Third-Party App Data Streaming activado
+- Dominio y callback declarados: `josephkarlsen.sytes.net` y `https://josephkarlsen.sytes.net/oauth/callback`
 
-Los datos del vehículo y el estado de aprobación/dominio son declaraciones del propietario; no equivalen a una prueba de conectividad ni de compatibilidad de API.
+Estos datos describen la configuración comunicada, pero no equivalen a una respuesta real de Fleet API.
 
-## Compatibilidad: bloqueo que debe resolverse primero
-Tesla documenta que la configuración Fleet Telemetry puede rechazar vehículos Model S/X anteriores a 2018 con `unsupported_hardware`. Por tanto, un Model S matriculado/fabricado en 2017 no debe darse por compatible con Fleet Telemetry solo por ejecutar firmware 2026.38.6 o por la descripción «Intel Atom».
+## Compatibilidad: qué sabemos y qué falta comprobar
+Tesla anunció el 26-06-2025 que el firmware 2025.20 añadió Fleet Telemetry para Model S/X con ordenador Intel Atom. En esos vehículos no se requiere Virtual Key: el propietario debe activar el ajuste de transmisión en la pantalla. Tesla indica que `fleet_status` debe devolver un `fleet_telemetry_version` no nulo y `safety_screen_streaming_toggle_enabled=true`.
 
-La documentación también indica que Intel Atom Model S/X necesitan firmware 2025.20 o posterior para la compatibilidad de streaming. El firmware comunicado supera ese mínimo, pero no elimina la restricción de hardware pre-2018. La comprobación decisiva será consultar el estado de Fleet Telemetry y el resultado de configuración en el propio VIN; no se debe prometer streaming hasta obtener respuesta positiva.
+El firmware 2026.38.6 supera el mínimo indicado y el ajuste está activado según el propietario. Esto es prometedor para el vehículo.
 
-## Estrategia de pruebas
-1. **OAuth independiente del vehículo**
-   - Usar Authorization Code para cada propietario.
-   - Solicitar únicamente scopes necesarios, inicialmente `openid offline_access user_data vehicle_device_data`.
-   - Validar `state` aleatorio en callback.
-   - Intercambiar el código exclusivamente desde servidor en `https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token`.
-   - Mantener Client Secret y refresh tokens en almacenamiento de servidor; nunca en APK, repositorio o chat.
-   - Persistir cada refresh token nuevo: Tesla documenta que el refresh token es de un solo uso.
+**Hay una inconsistencia en la documentación oficial que debe resolverse mediante una prueba real:** la página de Vehicle Endpoints todavía enumera `unsupported_hardware: Pre-2018 Model S and X` para el endpoint `fleet_telemetry_config`, aunque el anuncio posterior declara soporte para Model S/X Intel Atom con firmware 2025.20. La página distingue además la ruta de configuración mediante Vehicle Command Proxy de la ruta JWS directa. No se debe afirmar compatibilidad definitiva basándose solo en el año, ni descartar el vehículo sin consultar su estado y el resultado de configuración con el flujo recomendado.
 
-2. **Inventario del vehículo**
-   - Llamar `GET /api/1/vehicles` y obtener el VIN desde la respuesta autorizada.
-   - Consultar `GET /api/1/vehicles/{vin}` y `GET /api/1/vehicles/{vin}/fleet_status` (si está disponible para el vehículo).
-   - Registrar `fleet_telemetry_version`, estado y errores devueltos. Un valor nulo o rechazo `unsupported_hardware` significa que no se puede activar Fleet Telemetry en ese vehículo.
+Fuentes oficiales:
+- https://developer.tesla.com/docs/fleet-api/announcements
+- https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints
+- https://developer.tesla.com/docs/fleet-api/fleet-telemetry
 
-3. **Si Fleet Telemetry no es compatible**
-   - Evaluar `GET /api/1/vehicles/{vin}/vehicle_data_cached` para datos parciales sin despertar el coche.
-   - Evaluar `GET /api/1/vehicles/{vin}/vehicle_data` solo bajo demanda y con control estricto de frecuencia; Tesla desaconseja el sondeo repetido.
-   - Las alertas en segundo plano no pueden prometerse como instantáneas con el endpoint de consulta puntual. Habrá que definir una frecuencia prudente y mostrar claramente la antigüedad del dato.
+## Pruebas reales a ejecutar cuando el propietario complete OAuth
+1. Authorization Code por usuario, con scopes mínimos necesarios y validación de `state`.
+2. Intercambio de código en servidor usando `https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token`.
+3. Guardar tokens cifrados en backend; el refresh token es rotatorio/de un solo uso, por lo que cada token nuevo debe persistirse.
+4. `GET /api/1/vehicles` para identificar el vehículo autorizado.
+5. `POST /api/1/vehicles/fleet_status` para el VIN, revisar `safety_screen_streaming_toggle_enabled`, `firmware_version`, `fleet_telemetry_version` y `vehicle_command_protocol_required`.
+6. Configurar Fleet Telemetry mediante el Vehicle Command Proxy recomendado y revisar respuesta, `skipped_vehicles`, `fleet_telemetry_config` y `fleet_telemetry_errors`.
+7. Recibir un primer evento de telemetría antes de habilitar alertas reales en Android.
 
-4. **Criterios de aceptación**
-   - OAuth completado con consentimiento real del propietario.
-   - Vehículo visible en la lista autorizada.
-   - Respuestas API correctas y datos con timestamp.
-   - Compatibilidad Fleet Telemetry confirmada por el vehículo, o documentada como no disponible.
-   - Tokens protegidos y renovación rotatoria probada.
-   - Solo después, activar notificaciones Android reales.
+## Plan alternativo si Fleet Telemetry es rechazada
+- Probar `GET /api/1/vehicles/{vin}/vehicle_data_cached`: no despierta el vehículo, pero devuelve solo un subconjunto y los timestamps pueden ser antiguos.
+- Usar `GET /api/1/vehicles/{vin}/vehicle_data` solo bajo demanda controlada; Tesla desaconseja el sondeo repetido por coste y consumo/despertares.
+- No prometer alertas instantáneas basadas en sondeo.
 
-## Datos que faltan para ejecutar pruebas reales
-- Confirmación de que la pantalla del vehículo muestra «Allow Third-Party App Data Streaming» (si aparece).
-- Resultado de `fleet_status` y/o de `fleet_telemetry_config` (eliminar VIN, tokens y datos personales antes de compartir).
-- Confirmar región de cuenta/vehículo para elegir la audiencia Fleet API correcta.
-- Client Secret debe configurarse directamente como secreto del servidor, nunca enviarse por chat.
+## Seguridad
+- Client ID es público y puede estar en la configuración del cliente.
+- Client Secret, refresh/access tokens y clave privada solo en el servidor/secrets manager.
+- No subir secretos al repositorio ni al APK.
+- El usuario debe autorizar personalmente su cuenta Tesla.
 
-## Estado actual del repositorio
-La aplicación Android sigue siendo un prototipo visual. Este documento no significa que OAuth, Fleet API, almacenamiento de tokens ni notificaciones estén implementados o probados.
+## Estado de implementación
+La app Android del repositorio continúa siendo una interfaz prototipo. OAuth, backend, telemetría, persistencia y notificaciones no se consideran implementados hasta que pasen pruebas automatizadas y una prueba real con consentimiento del propietario.
