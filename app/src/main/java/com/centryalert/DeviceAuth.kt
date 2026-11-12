@@ -94,6 +94,20 @@ object DeviceAuth {
         }
     }
 
+    fun isTeslaLinked(context: Context): Boolean {
+        val token = readToken(context) ?: return false
+        val connection = request("$API/v1/tesla/status", "GET", token)
+        try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code != 200) return false
+            return JSONObject(body).optBoolean("linked", false)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun startTeslaAuthorization(context: Context): String {
         val token = readToken(context) ?: register(context)
         val connection = request("$API/oauth/start", "GET", token)
