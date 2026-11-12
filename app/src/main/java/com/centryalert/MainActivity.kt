@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -60,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }) { pad ->
-            Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("◉  Sentry", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                     Text("Alert", color = Red, fontSize = 23.sp, fontWeight = FontWeight.Bold)
