@@ -250,68 +250,85 @@ private fun SentrySplashScreen() {
 @Composable fun HomeScreen(model: String, connected: Boolean, threshold: Int, checkingConnection: Boolean, onSetup: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         item {
-            Text(model, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-            Text(
-                when {
-                    checkingConnection -> "Comprobando cuenta Tesla…"
-                    connected -> "Cuenta Tesla autorizada · datos del vehículo pendientes"
-                    else -> "Sin vincular · modo de configuración"
-                },
-                color = if (connected) Green else Muted
-            )
-        }
-        item {
-            PanelCard {
-                EyeLogo(76.dp, Modifier.align(Alignment.CenterHorizontally))
-                Text("Vista previa del vehículo", color = Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("—  -- %", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text("Autonomía\nSin datos", color = Muted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text(model, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        when { checkingConnection -> "Comprobando conexión…"; connected -> "Conectado · datos pendientes"; else -> "Sin conexión Tesla" },
+                        color = if (connected) Green else Muted, fontSize = 12.sp
+                    )
                 }
-                Text("Los datos aparecerán al conectar el vehículo", color = Muted, fontSize = 12.sp)
+                Text("•••", color = Muted, fontSize = 22.sp)
             }
         }
         item {
-            PanelCard {
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color(0xFF20262B), Color(0xFF111519))), RoundedCornerShape(20.dp))
+                    .padding(15.dp)
+            ) {
+                Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.DirectionsCar, contentDescription = "Tesla", tint = Color(0xFFE9ECEF), modifier = Modifier.size(150.dp))
+                    Text("SENTRY", color = Red.copy(alpha = .75f), fontSize = 10.sp, letterSpacing = 4.sp, modifier = Modifier.align(Alignment.BottomCenter))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.BatteryFull, contentDescription = null, tint = Green)
+                        Text("-- %", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Autonomía", color = Muted, fontSize = 11.sp)
+                        Text("— km", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(7.dp).background(Color(0xFF343A40), RoundedCornerShape(8.dp)))
+                Spacer(Modifier.height(7.dp))
+                Text("Los datos aparecerán cuando la API de Tesla esté integrada.", color = Muted, fontSize = 11.sp)
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusTile("Carga", "Sin datos", Icons.Default.Bolt, Green, Modifier.weight(1f))
+                StatusTile("Seguridad", "Sin datos", Icons.Default.Lock, Color(0xFF25BCEB), Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusTile("Interior", "-- °C", Icons.Default.Thermostat, Color.White, Modifier.weight(1f))
+                StatusTile("Alertas", "Sin alertas", Icons.Default.Notifications, Color.White, Modifier.weight(1f))
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(15.dp)) {
                 Text("Conexión Tesla", color = Color.White, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
                 Text(
-                    when {
-                        checkingConnection -> "Comprobando la autorización guardada en el servidor…"
-                        connected -> "Autorización Tesla confirmada. La integración de telemetría aún está pendiente; por eso no mostramos batería ni autonomía."
-                        else -> "Vincula tu cuenta Tesla para empezar."
-                    },
-                    color = Muted
+                    when { checkingConnection -> "Comprobando la autorización…"; connected -> "Autorización guardada. Falta completar la consulta de datos del vehículo."; else -> "Vincula tu cuenta Tesla para autorizar el acceso." },
+                    color = Muted, fontSize = 12.sp
                 )
-                Button(
-                    onClick = onSetup,
-                    enabled = !connected && !checkingConnection,
-                    colors = ButtonDefaults.buttonColors(containerColor = Red),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (connected) "Cuenta vinculada" else "Vincular cuenta Tesla") }
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = onSetup, enabled = !connected && !checkingConnection, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text(if (connected) "Cuenta autorizada" else "Vincular cuenta Tesla")
+                }
             }
         }
-        item {
-            PanelCard {
-                Text("Carga", color = Muted)
-                Text("Sin datos del vehículo", color = Color.White)
-            }
-        }
-        item {
-            PanelCard {
-                Text("Seguridad", color = Muted)
-                Text("Sin datos del vehículo", color = Color.White)
-            }
-        }
-        item {
-            Text("Umbral de batería baja configurado: $threshold %", color = Muted, fontSize = 12.sp)
-            Text("Las cifras de batería y autonomía no se inventan: aparecerán cuando exista conexión real.", color = Muted, fontSize = 12.sp)
-        }
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Text("Umbral de batería baja: $threshold %", color = Muted, fontSize = 11.sp) }
+    }
+}
+
+@Composable
+private fun StatusTile(title: String, value: String, image: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, modifier: Modifier = Modifier) {
+    Column(modifier.background(Panel, RoundedCornerShape(16.dp)).padding(14.dp)) {
+        Icon(image, contentDescription = null, tint = tint, modifier = Modifier.size(23.dp))
+        Spacer(Modifier.height(9.dp))
+        Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text(value, color = Muted, fontSize = 11.sp)
     }
 }
 @Composable fun AlertsScreen() {
