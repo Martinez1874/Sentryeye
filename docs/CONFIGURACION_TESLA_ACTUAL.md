@@ -1,4 +1,4 @@
-# Configuración Tesla Developer actual — CentryAlert
+# Configuración Tesla Developer actual — SentryAlert
 
 ## Configuración facilitada por el propietario
 - Open source contribution: No
@@ -12,10 +12,10 @@
 ## Evaluación
 Los grants authorization_code y client_credentials están habilitados. Para usuarios particulares que autorizan sus propios vehículos, el flujo documentado es authorization_code / third-party token. client_credentials se utiliza para partner/application-level operations; no sustituye el consentimiento individual del propietario ni debe utilizarse como token universal para consultar coches personales.
 
-La descripción actual solo cubre el vehículo personal del solicitante. No debe asumirse que autoriza una distribución comunitaria. Antes de permitir que otras personas conecten sus coches, solicitar a Tesla confirmación/aprobación del cambio de finalidad y del modelo multiusuario. Si el panel permite editar nombre, descripción y purpose, proponer CentryAlert y una descripción veraz; si no, consultar a Tesla Support o enviar una nueva solicitud según sus instrucciones. No inventar datos empresariales.
+La descripción actual solo cubre el vehículo personal del solicitante. No debe asumirse que autoriza una distribución comunitaria. Antes de permitir que otras personas conecten sus coches, solicitar a Tesla confirmación/aprobación del cambio de finalidad y del modelo multiusuario. Si el panel permite editar nombre, descripción y purpose, proponer SentryAlert y una descripción veraz; si no, consultar a Tesla Support o enviar una nueva solicitud según sus instrucciones. No inventar datos empresariales.
 
 ## Propuesta de nombre y finalidad (solo tras confirmación de Tesla)
-Name: CentryAlert
+Name: SentryAlert
 
 Description:
 Community Android application providing Tesla vehicle status monitoring and configurable mobile notifications. Each vehicle owner independently authorizes access to their own Tesla account.
