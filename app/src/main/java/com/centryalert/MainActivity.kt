@@ -1,4 +1,4 @@
-package com.sentryalert
+package com.centryalert
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
