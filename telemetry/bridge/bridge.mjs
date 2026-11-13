@@ -129,7 +129,7 @@ async function configureVehicles() {
     const body = telemetryConfigBody(job.vin, { hostname: env.TELEMETRY_HOSTNAME, port: env.TELEMETRY_PORT, ca });
     const attempts = [];
     // 1) Vía proxy (firma con la clave privada). 2) Directo a Fleet API (vehículos antiguos sin protocolo de comandos).
-    const viaProxy = await postJson(`${env.PROXY_URL || 'https://tesla-proxy:4443'}/api/1/vehicles/fleet_telemetry_config`, job.access_token, body, true);
+    const viaProxy = await postJson(`${env.PROXY_URL || 'https://tesla-proxy:4444'}/api/1/vehicles/fleet_telemetry_config`, job.access_token, body, true);
     attempts.push({ via: 'proxy', status: viaProxy.status, response: viaProxy.json });
     let ok = viaProxy.status === 200 && configAccepted(job.vin, viaProxy.json);
     if (!ok) {

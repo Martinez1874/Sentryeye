@@ -33,7 +33,7 @@ services:
       TESLA_HTTP_PROXY_TLS_CERT: /config/proxy-tls-cert.pem
       TESLA_HTTP_PROXY_TLS_KEY: /config/proxy-tls-key.pem
       TESLA_HTTP_PROXY_HOST: 0.0.0.0
-      TESLA_HTTP_PROXY_PORT: "4443"
+      TESLA_HTTP_PROXY_PORT: "4444"
       TESLA_HTTP_PROXY_TIMEOUT: 20s
       TESLA_KEY_FILE: /keys/private-key.pem
       TESLA_VERBOSE: "false"
@@ -66,7 +66,7 @@ services:
     env_file: .env
     environment:
       MQTT_URL: mqtt://mosquitto:1883
-      PROXY_URL: https://tesla-proxy:4443
+      PROXY_URL: https://tesla-proxy:4444
       CA_FILE: /certs/ca.pem
       STATE_FILE: /data/bridge-state.json
     volumes:
