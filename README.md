@@ -1,8 +1,10 @@
-# SentryAlert
+# CentryAlert (SentryAlert)
 Aplicación Android comunitaria para consultar información y recibir avisos de vehículos Tesla mediante autorización individual de cada propietario.
 
 ## Estado
-**Prototipo Android inicial (0.1.0-dev).** La interfaz y las opciones de personalización son demostrativas. Esta versión NO está conectada a Tesla, no obtiene datos reales y no envía notificaciones de eventos del vehículo.
+**0.2.0-dev.** Interfaz CentryAlert (Inicio, Alertas, Historial, Ajustes), vinculación OAuth con conexión automática, lectura real del vehículo vía Fleet API a través del Worker, alertas por sondeo (~15 min) y exportación CSV.
+
+Antes de que funcione hay que completar la configuración de Tesla y del Worker: ver **[docs/PUESTA_EN_MARCHA_TESLA.md](docs/PUESTA_EN_MARCHA_TESLA.md)**.
 
 ## Compilar
 El workflow de GitHub Actions compila una APK debug en cada push a main. También puede iniciarse desde Actions → Build Android APK → Run workflow.
