@@ -805,7 +805,10 @@ async function handlePanelLogin(request: Request, env: Env): Promise<Response> {
   });
 }
 
-const PARTNER_DOMAIN_DEFAULT = "josephkarlsen.sytes.net";
+/** Domain whose public key Tesla uses: this Worker when it serves TESLA_PUBLIC_KEY_PEM, otherwise the owner's domain. */
+function partnerDomain(env: Env): string {
+  return env.TESLA_PUBLIC_KEY_PEM ? appDomain(env) : "josephkarlsen.sytes.net";
+}
 
 /** Compares the public key published on the domain with the one Tesla has registered. */
 async function partnerCheck(env: Env, domain: string): Promise<Record<string, unknown>> {
@@ -843,7 +846,7 @@ async function partnerCheck(env: Env, domain: string): Promise<Record<string, un
 
 async function handlePanelRegisterPartner(request: Request, env: Env): Promise<Response> {
   const form = await request.formData().catch(() => null);
-  const domain = String(form?.get("domain") || PARTNER_DOMAIN_DEFAULT).trim().toLowerCase();
+  const domain = String(form?.get("domain") || partnerDomain(env)).trim().toLowerCase();
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return panelPage("Panel", `<main><p class="err">Dominio no válido.</p><a class="btn" href="/panel">Volver</a></main>`, 400);
   const token = await partnerToken(env);
   const res = await fetch(`${env.TESLA_AUDIENCE}/api/1/partner_accounts`, {
@@ -876,7 +879,7 @@ async function handlePanel(env: Env): Promise<Response> {
     "SELECT device_id, ip, country, city, os, model, app_version, path, created_at FROM sentry_access_log ORDER BY id DESC LIMIT 200",
   ).all<Record<string, any>>()).results ?? [];
 
-  const partner = await partnerCheck(env, PARTNER_DOMAIN_DEFAULT).catch(e => ({ domain: PARTNER_DOMAIN_DEFAULT, error: String(e) })) as Record<string, any>;
+  const partner = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) })) as Record<string, any>;
   const linked = devices.filter(d => d.linked_at).length;
   const active24 = devices.filter(d => d.seen_at && now - d.seen_at < 86400).length;
   const push = devices.filter(d => d.push_at).length;
