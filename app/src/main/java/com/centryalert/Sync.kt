@@ -42,7 +42,10 @@ object VehicleSync {
             val events = EventDetector.detect(previous, current, store.lowBattery, now)
             if (events.isNotEmpty()) {
                 store.events = events + store.events
-                events.filter { store.alertEnabled(it.kind.category) }.forEach { Notifier.show(context, it) }
+                events.filter { store.alertEnabled(it.kind) }.forEach { Notifier.show(context, it) }
+            }
+            if (current.latitude != null && current.longitude != null) {
+                LocationTrack(context).record(current.dataTimestamp?.times(1000) ?: now, current.latitude, current.longitude)
             }
             store.snapshot = current
             store.lastSync = now
