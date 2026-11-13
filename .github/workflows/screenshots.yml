@@ -1,0 +1,36 @@
+name: Capturas de pantalla
+on:
+  workflow_dispatch:
+  push:
+    branches: [ telemetria-tiempo-real ]
+    paths: [ 'app/**', '.github/workflows/screenshots.yml' ]
+permissions:
+  contents: write
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Render screens
+        run: gradle :app:recordRoborazziDebug --stacktrace
+      - name: Commit screenshots
+        shell: bash
+        run: |
+          ls -la docs/capturas
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/capturas
+          git diff --cached --quiet || git commit -m "Capturas de pantalla actualizadas"
+          git push

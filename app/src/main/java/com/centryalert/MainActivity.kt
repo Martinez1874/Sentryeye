@@ -66,12 +66,12 @@ private val Green = Color(0xFF34C759)
 private val Blue = Color(0xFF2F80ED)
 private val Yellow = Color(0xFFF5C518)
 
-data class Palette(
+internal data class Palette(
     val bg: Color, val panel: Color, val chip: Color, val text: Color, val muted: Color,
     val divider: Color, val nav: Color, val dark: Boolean,
 )
 
-private val DarkPalette = Palette(
+internal val DarkPalette = Palette(
     bg = Color(0xFF070708), panel = Color(0xFF16171A), chip = Color(0xFF26272B), text = Color.White,
     muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF18191B), dark = true,
 )
@@ -79,7 +79,7 @@ private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
     muted = Color(0xFF63666C), divider = Color(0xFFE1E2E5), nav = Color.White, dark = false,
 )
-private val LocalPal = staticCompositionLocalOf { DarkPalette }
+internal val LocalPal = staticCompositionLocalOf { DarkPalette }
 
 private val Paints = listOf(
     "red" to Color(0xFFC8102E), "white" to Color(0xFFF2F2F2), "gray" to Color(0xFF6E7176),
@@ -95,10 +95,10 @@ private fun carImage(paint: String) = when (paint) {
     else -> R.drawable.car_red
 }
 
-private val Tabs = listOf("Inicio", "Alertas", "Historial", "Ajustes")
+internal val Tabs = listOf("Inicio", "Alertas", "Historial", "Ajustes")
 
 /** Accent used for the selected tab: the colour of the car (kept visible on the dark bar). */
-private fun paintAccent(paint: String) = when (paint) {
+internal fun paintAccent(paint: String) = when (paint) {
     "white" -> Color(0xFFF2F2F2)
     "gray" -> Color(0xFFA4A7AC)
     "black" -> Color(0xFFC9CCD1)
@@ -369,7 +369,7 @@ private fun EventIcon(kind: EventKind, size: Dp = 26.dp) {
 }
 
 @Composable
-private fun BottomNav(selected: String, accent: Color, onSelect: (String) -> Unit) {
+internal fun BottomNav(selected: String, accent: Color, onSelect: (String) -> Unit) {
     val pal = LocalPal.current
     Column(Modifier.fillMaxWidth().background(pal.nav)) {
         HorizontalDivider(color = pal.divider, thickness = 0.5.dp)
@@ -402,7 +402,7 @@ private fun BottomNav(selected: String, accent: Color, onSelect: (String) -> Uni
 // ---------- 1. Bienvenida / vincular ----------
 
 @Composable
-private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Unit) {
+internal fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Unit) {
     val pal = LocalPal.current
     Box(
         Modifier.fillMaxSize()
@@ -467,7 +467,7 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 // ---------- 2. Inicio ----------
 
 @Composable
-private fun HomeScreen(
+internal fun HomeScreen(
     s: VehicleSummary?, model: String, paint: String, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
     refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
@@ -654,7 +654,7 @@ private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String
 // ---------- 3. Alertas ----------
 
 @Composable
-private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> Unit) {
+internal fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> Unit) {
     val pal = LocalPal.current
     var filter by remember { mutableStateOf<EventCategory?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -719,7 +719,7 @@ private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
 // ---------- 4. Historial ----------
 
 @Composable
-private fun HistoryScreen(events: List<VehicleEvent>, now: Long) {
+internal fun HistoryScreen(events: List<VehicleEvent>, now: Long) {
     val pal = LocalPal.current
     val context = LocalContext.current
     var filter by remember { mutableStateOf<EventCategory?>(null) }
@@ -789,7 +789,7 @@ private fun toCsv(events: List<VehicleEvent>): String {
 // ---------- 5. Ajustes ----------
 
 @Composable
-private fun SettingsScreen(
+internal fun SettingsScreen(
     model: String, onModel: (String, Boolean) -> Unit, paint: String, onPaint: (String) -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
     toggles: Map<EventKind, Boolean>, onToggle: (EventKind, Boolean) -> Unit,
