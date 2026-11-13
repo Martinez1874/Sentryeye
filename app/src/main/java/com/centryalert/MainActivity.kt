@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
         Notifier.createChannel(this)
         handle(intent)
         setContent {
-            CentryAlertApp(
+            SentryAlertApp(
                 oauthResult = oauthResult, onOAuthHandled = { oauthResult = null },
                 requestedTab = requestedTab, onTabHandled = { requestedTab = null },
             )
@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
 // ---------- App state ----------
 
 @Composable
-fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: String?, onTabHandled: () -> Unit) {
+fun SentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: String?, onTabHandled: () -> Unit) {
     val context = LocalContext.current
     val store = remember { Store(context) }
     val scope = rememberCoroutineScope()

@@ -35,7 +35,7 @@ data class ConsentStrings(
 
 fun strings(lang: String): ConsentStrings = when (lang) {
     "es" -> ConsentStrings(
-        checkbox = "He leído y acepto la política de privacidad y el descargo de responsabilidad de SentryAlert.",
+        checkbox = "Acepto y asumo los riesgos de esta aplicación.",
         link = "Consulta la política completa de privacidad y protección de datos",
         dialogTitle = "Política de privacidad y protección de datos",
         scrollHint = "Desliza hasta el final para poder aceptar",
@@ -65,7 +65,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         pdfFooter = "SentryAlert · Documento generado en tu dispositivo.",
     )
     "ca" -> ConsentStrings(
-        checkbox = "He llegit i accepto la política de privadesa i el descàrrec de responsabilitat de SentryAlert.",
+        checkbox = "Accepto i assumeixo els riscos d'aquesta aplicació.",
         link = "Consulta la política completa de privadesa i protecció de dades",
         dialogTitle = "Política de privadesa i protecció de dades",
         scrollHint = "Llisca fins al final per poder acceptar",
@@ -95,7 +95,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         pdfFooter = "SentryAlert · Document generat al teu dispositiu.",
     )
     else -> ConsentStrings(
-        checkbox = "I have read and accept the SentryAlert privacy policy and liability disclaimer.",
+        checkbox = "I accept and assume the risks of this application.",
         link = "Read the full privacy and data protection policy",
         dialogTitle = "Privacy and data protection policy",
         scrollHint = "Scroll to the end to be able to accept",

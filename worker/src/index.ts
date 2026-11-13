@@ -838,7 +838,7 @@ async function sendPush(env: Env, target: { device_id: string; fcm_token: string
 const LOGGED_PATHS = new Set(["/v1/vehicle/summary", "/v1/tesla/status", "/v1/push/register", "/oauth/start", "/v1/me", "/v1/tesla/unlink"]);
 const ACCESS_LOG_RETENTION_S = 90 * 86400;
 
-/** "SentryAlert/0.4.0 (Android 14; Samsung SM-S918B)" → parts (also accepts the old CentryAlert UA). */
+/** "SentryAlert/0.4.0 (Android 14; Samsung SM-S918B)" → parts (also accepts the old SentryAlert UA). */
 function parseAppAgent(ua: string): { app: string | null; os: string | null; model: string | null } {
   const m = /(?:Sentry|Centry)Alert\/([\w.-]+)\s*\(([^;)]*);?\s*([^)]*)\)/.exec(ua);
   if (m) return { app: m[1], os: m[2].trim() || null, model: m[3].trim() || null };
