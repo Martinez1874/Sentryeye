@@ -304,6 +304,12 @@ type Summary = {
   latitude: number | null;
   longitude: number | null;
   odometer_km: number | null;
+  /** Tyre pressures in bar (front-left, front-right, rear-left, rear-right). */
+  tpms_fl: number | null;
+  tpms_fr: number | null;
+  tpms_rl: number | null;
+  tpms_rr: number | null;
+  tpms_warning: string[];
 };
 
 function modelFromVin(vin: string, carType?: string): string {
@@ -354,6 +360,11 @@ function summarize(vehicle: any, data: any, live: boolean): Summary {
     latitude: num(ds.latitude) ?? num(ds.active_route_latitude),
     longitude: num(ds.longitude) ?? num(ds.active_route_longitude),
     odometer_km: odo === null ? null : Math.round(odo * MILES_TO_KM),
+    tpms_fl: num(vs.tpms_pressure_fl),
+    tpms_fr: num(vs.tpms_pressure_fr),
+    tpms_rl: num(vs.tpms_pressure_rl),
+    tpms_rr: num(vs.tpms_pressure_rr),
+    tpms_warning: ["fl", "fr", "rl", "rr"].filter(w => vs[`tpms_soft_warning_${w}`] === true || vs[`tpms_hard_warning_${w}`] === true),
   };
 }
 
