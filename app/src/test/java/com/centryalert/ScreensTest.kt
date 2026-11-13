@@ -56,7 +56,7 @@ class ScreensTest {
     }
 
     @Test fun bienvenida() = captureRoboImage("../docs/capturas/1-bienvenida.png") {
-        Frame(null) { WelcomeScreen(linking = false, onLink = {}, onInfo = {}) }
+        Frame(null) { WelcomeScreen(linking = false, consentAccepted = false, onLink = {}, onOpenPolicy = {}, onInfo = {}) }
     }
 
     @Test fun inicio() = captureRoboImage("../docs/capturas/2-inicio.png") {

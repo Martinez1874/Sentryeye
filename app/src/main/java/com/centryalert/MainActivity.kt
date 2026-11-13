@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -161,6 +162,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var lowBattery by remember { mutableIntStateOf(store.lowBattery) }
     var alertToggles by remember { mutableStateOf(EventKind.entries.associateWith { store.alertEnabled(it) }) }
     var showInfo by remember { mutableStateOf(false) }
+    var consentAccepted by remember { mutableStateOf(Consent.accepted(context)) }
+    var showPolicy by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -209,9 +212,20 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
+    fun acceptConsent() {
+        scope.launch {
+            withContext(Dispatchers.IO) { Consent.accept(context) }
+            consentAccepted = true
+            showPolicy = false
+            Toast.makeText(context, strings(Consent.lang()).accepted, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun unlink() {
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { DeviceAuth.unlinkTesla(context) } }
+            runCatching { withContext(Dispatchers.IO) { DeviceAuth.unlinkTesla(context); DeviceAuth.withdrawConsent(context) } }
+            Consent.clear(context)
+            consentAccepted = false
             SyncWorker.cancel(context)
             store.linked = false
             store.clearVehicleData()
@@ -257,7 +271,11 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         MaterialTheme(colorScheme = if (pal.dark) darkColorScheme(primary = Red) else lightColorScheme(primary = Red)) {
             Box(Modifier.fillMaxSize().background(pal.bg)) {
                 if (!linked) {
-                    WelcomeScreen(linking = linking, onLink = ::startLink, onInfo = { showInfo = true })
+                    WelcomeScreen(
+                        linking = linking, consentAccepted = consentAccepted,
+                        onLink = { if (consentAccepted) startLink() else showPolicy = true },
+                        onOpenPolicy = { showPolicy = true }, onInfo = { showInfo = true },
+                    )
                 } else {
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
                         HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1, key = { Tabs[it] }) { page ->
@@ -283,6 +301,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                     }
                 }
                 if (showInfo) InfoDialog { showInfo = false }
+                if (showPolicy) PolicyDialog(onAccept = { acceptConsent() }, onDismiss = { showPolicy = false })
             }
         }
     }
@@ -403,7 +422,7 @@ internal fun BottomNav(selected: String, accent: Color, onSelect: (String) -> Un
 // ---------- 1. Bienvenida / vincular ----------
 
 @Composable
-internal fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Unit) {
+internal fun WelcomeScreen(linking: Boolean, consentAccepted: Boolean, onLink: () -> Unit, onOpenPolicy: () -> Unit, onInfo: () -> Unit) {
     val pal = LocalPal.current
     Box(
         Modifier.fillMaxSize()
@@ -432,15 +451,41 @@ internal fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> U
             Feature(Icons.Outlined.Bolt, "Carga y energía", "Inicio, fin y progreso de carga")
             Feature(Icons.Filled.BarChart, "Estado en tiempo real", "Batería, autonomía y ubicación")
             Spacer(Modifier.height(22.dp))
+            val s = strings(Consent.lang())
             Button(
                 onClick = onLink, enabled = !linking,
-                colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White, disabledContainerColor = Red.copy(alpha = .5f)),
+                colors = ButtonDefaults.buttonColors(containerColor = if (consentAccepted) Red else Red.copy(alpha = .5f), contentColor = Color.White, disabledContainerColor = Red.copy(alpha = .5f)),
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(54.dp),
             ) {
                 if (linking) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text("Vincular cuenta Tesla", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                else {
+                    if (!consentAccepted) { Icon(Icons.Outlined.Lock, null, Modifier.size(17.dp)); Spacer(Modifier.width(8.dp)) }
+                    Text("Vincular cuenta Tesla", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
+            // Recuadro de consentimiento RGPD (en el idioma del teléfono)
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1F2023)).padding(14.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenPolicy).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Shield, null, tint = Red, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(s.link, color = Color(0xFFE6E7EA), fontSize = 14.sp, textDecoration = TextDecoration.Underline, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFF9A9CA2), modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenPolicy).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = consentAccepted, onCheckedChange = { onOpenPolicy() },
+                        colors = CheckboxDefaults.colors(checkedColor = Red, uncheckedColor = Color(0xFF8A8D93), checkmarkColor = Color.White),
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(s.checkbox, color = Color(0xFFCFD1D5), fontSize = 13.sp, lineHeight = 17.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onInfo).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Info, null, tint = Color(0xFF9A9CA2), modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
@@ -895,6 +940,8 @@ internal fun SettingsScreen(
             TextButton(onClick = {
                 Notifier.show(context, VehicleEvent(System.currentTimeMillis(), EventKind.LOCKED, "Notificación de prueba", "Así verás las alertas de tu Tesla.", System.currentTimeMillis()))
             }) { Text("Enviar notificación de prueba", color = pal.muted, fontSize = 13.sp) }
+            Spacer(Modifier.height(18.dp))
+            ConsentDownload()
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -919,6 +966,46 @@ internal fun SettingsScreen(
             confirmButton = { TextButton(onClick = { batteryDialog = false; onLowBattery(value.toInt()) }) { Text("Guardar", color = Red) } },
             dismissButton = { TextButton(onClick = { batteryDialog = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+@Composable
+private fun ConsentDownload() {
+    val pal = LocalPal.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s = strings(Consent.lang())
+    var busy by remember { mutableStateOf(false) }
+    fun run() {
+        if (busy) return
+        scope.launch {
+            busy = true
+            val name = withContext(Dispatchers.IO) { runCatching { Consent.downloadPdf(context) }.getOrNull() }
+            busy = false
+            val msg = when {
+                !Consent.accepted(context) -> s.pdfNone
+                name != null -> s.pdfSaved
+                else -> s.pdfError
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) run() else Toast.makeText(context, s.pdfError, Toast.LENGTH_SHORT).show()
+    }
+    Panel(Modifier.clickable {
+        if (Build.VERSION.SDK_INT < 29) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else run()
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Red, strokeWidth = 2.dp)
+            else Icon(Icons.Outlined.PictureAsPdf, null, tint = Red, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(s.settingsItem, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(s.settingsSubtitle, color = pal.muted, fontSize = 13.sp)
+            }
+            Icon(Icons.Filled.Download, null, tint = pal.muted)
+        }
     }
 }
 
@@ -978,6 +1065,46 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                     "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
             )
         },
+    )
+}
+
+// ---------- Consentimiento (RGPD) ----------
+
+@Composable
+private fun PolicyDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
+    val s = strings(Consent.lang())
+    val text = remember { legalText(Consent.lang()) }
+    val scroll = rememberScrollState()
+    // "Leído" = se ha llegado al final del texto (o el texto cabe entero en pantalla).
+    val reachedBottom by remember { derivedStateOf { scroll.maxValue == 0 || scroll.value >= scroll.maxValue - 4 } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.dialogTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column {
+                Box(Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text, fontSize = 13.sp, lineHeight = 19.sp,
+                        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(scroll),
+                    )
+                }
+                if (!reachedBottom) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.KeyboardArrowDown, null, tint = Red, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.scrollHint, color = Red, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAccept, enabled = reachedBottom) {
+                Text(s.accept, color = if (reachedBottom) Red else Color(0xFF8A8D93), fontWeight = FontWeight.Medium)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.later, color = LocalPal.current.muted) } },
     )
 }
 

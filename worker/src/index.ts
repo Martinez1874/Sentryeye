@@ -408,6 +408,94 @@ async function recordTeslaUsage(env: Env, deviceId: string, calls: number): Prom
   ).bind(deviceId, new Date().toISOString().slice(0, 10), calls).run();
 }
 
+// ---------- Consent evidence (RGPD) ----------
+
+const CONSENT_TABLE_SQL =
+  `CREATE TABLE IF NOT EXISTS sentry_consents (
+     consent_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, action TEXT NOT NULL,
+     accepted_at INTEGER NOT NULL, local_time TEXT, tz TEXT,
+     ip TEXT, country TEXT, city TEXT, os TEXT, model TEXT, app_version TEXT,
+     legal_version TEXT NOT NULL, language TEXT, legal_text TEXT NOT NULL,
+     text_sha256 TEXT NOT NULL, record_sha256 TEXT NOT NULL, withdrawn_at INTEGER
+   )`;
+
+/** Canonical fingerprint of the whole record, so any later edit is detectable. */
+async function consentRecordHash(r: Record<string, unknown>): Promise<string> {
+  const canonical = [
+    r.consent_id, r.device_id, r.action, r.accepted_at, r.local_time, r.tz,
+    r.ip, r.country, r.city, r.os, r.model, r.app_version,
+    r.legal_version, r.language, r.text_sha256,
+  ].map(v => String(v ?? "")).join("\u0001");
+  return sha256Hex(canonical);
+}
+
+async function handleConsentAccept(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return json({ error: "bad_request" }, 400);
+
+  const text = typeof body.text === "string" ? body.text : "";
+  const version = typeof body.legal_version === "string" ? body.legal_version : "";
+  if (!text || !version) return json({ error: "missing_fields" }, 400);
+  // Integrity: the text actually accepted must match the hash the device computed.
+  const textHash = await sha256Hex(text);
+  if (typeof body.text_sha256 === "string" && body.text_sha256 !== textHash) {
+    return json({ error: "integrity_mismatch" }, 422);
+  }
+
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  const cf = (request as unknown as { cf?: Record<string, unknown> }).cf ?? {};
+  const agent = parseAppAgent(request.headers.get("user-agent") || "");
+  const now = Math.floor(Date.now() / 1000);
+  const record: Record<string, unknown> = {
+    consent_id: crypto.randomUUID(), device_id: deviceId, action: "accept",
+    accepted_at: now, local_time: typeof body.local_time === "string" ? body.local_time.slice(0, 64) : null,
+    tz: typeof body.tz === "string" ? body.tz.slice(0, 64) : null,
+    ip: request.headers.get("cf-connecting-ip"),
+    country: typeof cf.country === "string" ? cf.country : null,
+    city: typeof cf.city === "string" ? cf.city : null,
+    os: agent.os, model: agent.model, app_version: agent.app,
+    legal_version: version, language: typeof body.language === "string" ? body.language.slice(0, 8) : null,
+    text_sha256: textHash,
+  };
+  record.record_sha256 = await consentRecordHash(record);
+  await env.DB.prepare(
+    `INSERT INTO sentry_consents
+       (consent_id, device_id, action, accepted_at, local_time, tz, ip, country, city, os, model, app_version,
+        legal_version, language, legal_text, text_sha256, record_sha256, withdrawn_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)`,
+  ).bind(
+    record.consent_id, record.device_id, record.action, record.accepted_at, record.local_time, record.tz,
+    record.ip, record.country, record.city, record.os, record.model, record.app_version,
+    record.legal_version, record.language, text, record.text_sha256, record.record_sha256,
+  ).run();
+  return json({ ok: true, consent_id: record.consent_id, accepted_at: now, record_sha256: record.record_sha256 }, 201);
+}
+
+async function handleConsentWithdraw(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "UPDATE sentry_consents SET withdrawn_at = ? WHERE device_id = ? AND withdrawn_at IS NULL",
+  ).bind(now, deviceId).run();
+  return json({ ok: true, withdrawn_at: now });
+}
+
+async function handleConsentMine(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  const r = await env.DB.prepare(
+    `SELECT consent_id, accepted_at, local_time, tz, legal_version, language, text_sha256, record_sha256, withdrawn_at
+       FROM sentry_consents WHERE device_id = ? ORDER BY accepted_at DESC LIMIT 1`,
+  ).bind(deviceId).first<Record<string, unknown>>();
+  if (!r) return json({ error: "no_consent" }, 404);
+  return json(r);
+}
+
 async function summaryFor(request: Request, env: Env, ownerId: string, usage: Usage): Promise<Response> {
   const force = new URL(request.url).searchParams.get("force") === "1";
 
@@ -948,10 +1036,16 @@ function csv(rows: (string | number | null | undefined)[][]): string {
 const TESLA_COST_PER_CALL = 1 / 500;
 const usd = (n: number) => `${n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 
-async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones"): Promise<Response> {
+async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones" | "consentimientos"): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   let body: string;
-  if (kind === "usuarios") {
+  if (kind === "consentimientos") {
+    const rows = await panelConsents(env);
+    body = csv([
+      ["Identificador de aceptación", "Cuenta/dispositivo", "Vehículo (VIN)", "Fecha y hora UTC", "Hora local", "Zona horaria", "IP", "Ciudad", "País", "Dispositivo", "Sistema", "App", "Idioma", "Versión legal", "Acción", "Huella SHA-256 texto", "Huella SHA-256 registro", "Retirada (UTC)"],
+      ...rows.map(c => [c.consent_id, c.device_id, c.vin ? `…${String(c.vin).slice(-6)}` : "", new Date(c.accepted_at * 1000).toISOString(), c.local_time, c.tz, c.ip, c.city, c.country, c.model, c.os, c.app_version, LANG_NAME[String(c.language)] ?? c.language, c.legal_version, "Aceptación expresa", c.text_sha256, c.record_sha256, c.withdrawn_at ? new Date(c.withdrawn_at * 1000).toISOString() : ""]),
+    ]);
+  } else if (kind === "usuarios") {
     const devices = await panelDevices(env, now);
     body = csv([
       ["Dispositivo", "Alta", "Cuenta Tesla vinculada", "Coche (VIN)", "Notificaciones", "Tiempo real", "Última conexión", "IP", "Ciudad", "País", "Sistema", "Modelo", "App", "Peticiones 24 h", "Peticiones 7 d", "Peticiones 30 d", "Consultas a Tesla 30 d", "Coste estimado 30 d ($)"],
@@ -976,8 +1070,73 @@ async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones"): Pro
   });
 }
 
+async function panelConsents(env: Env): Promise<Record<string, any>[]> {
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  return (await env.DB.prepare(
+    `SELECT c.consent_id, c.device_id, c.accepted_at, c.local_time, c.tz, c.ip, c.country, c.city,
+            c.os, c.model, c.app_version, c.legal_version, c.language, c.text_sha256, c.record_sha256,
+            c.withdrawn_at, v.vin
+       FROM sentry_consents c
+       LEFT JOIN sentry_device_vins v ON v.device_id = c.device_id
+      ORDER BY c.accepted_at DESC LIMIT 1000`,
+  ).all<Record<string, any>>()).results ?? [];
+}
+
+const LANG_NAME: Record<string, string> = { es: "Español", ca: "Català", en: "English" };
+
+/** Detailed per-consent certificate (one file), human-readable plain text. */
+async function handleConsentCertificate(env: Env, consentId: string): Promise<Response> {
+  if (!/^[0-9a-f-]{36}$/.test(consentId)) return panelPage("Panel", `<main><p class="err">Identificador no válido.</p><a class="btn" href="/panel">Volver</a></main>`, 400);
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  const c = await env.DB.prepare(
+    `SELECT c.*, v.vin FROM sentry_consents c LEFT JOIN sentry_device_vins v ON v.device_id = c.device_id WHERE c.consent_id = ?`,
+  ).bind(consentId).first<Record<string, any>>();
+  if (!c) return panelPage("Panel", `<main><p class="err">Consentimiento no encontrado.</p><a class="btn" href="/panel">Volver</a></main>`, 404);
+  const recomputed = await consentRecordHash(c);
+  const textOk = (await sha256Hex(String(c.legal_text))) === c.text_sha256;
+  const recordOk = recomputed === c.record_sha256;
+  const lines = [
+    "CENTRYALERT — CERTIFICADO DE CONSENTIMIENTO (RGPD / LOPDGDD)",
+    "============================================================",
+    "",
+    `Identificador de aceptación : ${c.consent_id}`,
+    `Acción                      : ${c.action === "accept" ? "Aceptación expresa (botón «He leído y acepto»)" : c.action}`,
+    `Cuenta / dispositivo        : ${c.device_id}`,
+    c.vin ? `Vehículo vinculado (VIN)    : …${String(c.vin).slice(-6)}` : `Vehículo vinculado (VIN)    : (sin vincular en el momento del registro)`,
+    `Fecha y hora (UTC)          : ${new Date(c.accepted_at * 1000).toISOString()}`,
+    `Fecha y hora (hora local)   : ${c.local_time ?? "—"}${c.tz ? ` (${c.tz})` : ""}`,
+    `Fecha y hora (hora Madrid)  : ${fmt(c.accepted_at)}`,
+    `Datos técnicos de conexión  : IP ${c.ip ?? "—"}${(c.city || c.country) ? ` · ${[c.city, c.country].filter(Boolean).join(", ")}` : ""}`,
+    `Dispositivo                 : ${[c.model, c.os].filter(Boolean).join(" · ") || "—"} · app ${c.app_version ?? "—"}`,
+    `Idioma mostrado             : ${LANG_NAME[String(c.language)] ?? c.language ?? "—"}`,
+    `Versión del texto legal     : ${c.legal_version}`,
+    `Huella SHA-256 del texto    : ${c.text_sha256}`,
+    `Huella SHA-256 del registro : ${c.record_sha256}`,
+    `Retirada del consentimiento : ${c.withdrawn_at ? `${new Date(c.withdrawn_at * 1000).toISOString()} (UTC)` : "No retirado"}`,
+    "",
+    `Verificación de integridad  : texto ${textOk ? "OK ✔" : "ALTERADO ✗"} · registro ${recordOk ? "OK ✔" : "ALTERADO ✗"}`,
+    "",
+    "------------------------------------------------------------",
+    "TEXTO EXACTO ACEPTADO POR EL USUARIO:",
+    "------------------------------------------------------------",
+    "",
+    String(c.legal_text),
+    "",
+    "------------------------------------------------------------",
+    `Documento generado el ${fmt(Math.floor(Date.now() / 1000))} (hora de Madrid).`,
+  ];
+  return new Response("﻿" + lines.join("\r\n") + "\r\n", {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "content-disposition": `attachment; filename="consentimiento-${consentId.slice(0, 8)}.txt"`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
 /** Deletes one phone and everything stored for it (Tesla authorization, snapshot, push, history). */
 async function deleteDevice(env: Env, deviceId: string): Promise<void> {
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
   for (const sql of [
     "DELETE FROM sentry_tesla_credentials WHERE owner_id = ?",
     "DELETE FROM sentry_vehicle_snapshots WHERE owner_id = ?",
@@ -985,6 +1144,7 @@ async function deleteDevice(env: Env, deviceId: string): Promise<void> {
     "DELETE FROM sentry_device_vins WHERE device_id = ?",
     "DELETE FROM sentry_push_tokens WHERE device_id = ?",
     "DELETE FROM sentry_access_log WHERE device_id = ?",
+    "DELETE FROM sentry_consents WHERE device_id = ?",
     "DELETE FROM sentry_devices WHERE device_id = ?",
   ]) await env.DB.prepare(sql).bind(deviceId).run();
   await env.DB.prepare(USAGE_TABLE_SQL).run();
@@ -1017,6 +1177,7 @@ async function handlePanel(env: Env): Promise<Response> {
   const devices = await panelDevices(env, now);
   const log = await panelLog(env, 200);
 
+  const consents = await panelConsents(env);
   const partner = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) })) as Record<string, any>;
   const linked = devices.filter(d => d.linked_at).length;
   const teslaTotal = devices.reduce((sum, d) => sum + Number(d.tesla30 ?? 0), 0);
@@ -1043,6 +1204,19 @@ async function handlePanel(env: Env): Promise<Response> {
 <td>${place(r)}</td><td>${esc(r.os ?? "—")}</td><td>${esc(r.model ?? "—")}</td><td>${esc(r.app_version ?? "—")}</td><td class="mono">${esc(r.path)}</td>
 <td><form method="post" action="/panel/delete-log"><input type="hidden" name="id" value="${esc(r.id)}"><button class="btn del" title="Borrar esta conexión">Borrar</button></form></td></tr>`).join("");
 
+  const active = consents.filter(c => !c.withdrawn_at).length;
+  const consentRows = consents.map(c => `<tr>
+<td class="mono">${esc(String(c.consent_id).slice(0, 8))}</td>
+<td>${fmt(c.accepted_at)}<div class="muted" style="font-size:11px">${esc(c.local_time ?? "")}${c.tz ? ` · ${esc(c.tz)}` : ""}</div></td>
+<td class="mono">${short(c.device_id)}</td><td class="mono">${vin(c.vin)}</td>
+<td class="mono">${esc(c.ip ?? "—")}</td><td>${place(c)}</td>
+<td>${esc(c.model ?? "—")}<div class="muted" style="font-size:11px">${esc(c.os ?? "")} · app ${esc(c.app_version ?? "—")}</div></td>
+<td>${esc(LANG_NAME[String(c.language)] ?? c.language ?? "—")}</td><td class="mono">v${esc(c.legal_version)}</td>
+<td class="mono" title="${esc(c.record_sha256)}">${esc(String(c.record_sha256).slice(0, 10))}…</td>
+<td>${c.withdrawn_at ? `<span class="warn">${fmt(c.withdrawn_at)}</span>` : '<span class="ok">Vigente</span>'}</td>
+<td><a class="btn" href="/panel/export/consentimiento.txt?id=${esc(c.consent_id)}" title="Descargar este consentimiento">⬇</a></td>
+</tr>`).join("");
+
   return panelPage("CentryAlert · Panel", `<header><div class="brand">Centry<b>Alert</b> · Panel interno</div>
 <div><span class="muted">${fmt(now)} (hora de Madrid)</span> &nbsp; <a class="btn" href="/panel">Actualizar</a> <a class="btn" href="/panel/logout">Salir</a></div></header>
 <main>
@@ -1054,8 +1228,13 @@ async function handlePanel(env: Env): Promise<Response> {
 <div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
 <div class="card"><div class="n">${teslaTotal}</div><div class="l">Consultas a Tesla (30 días)</div></div>
 <div class="card"><div class="n">${usd(teslaTotal * TESLA_COST_PER_CALL)}</div><div class="l">Coste estimado Tesla (30 d, antes del descuento de 10 $)</div></div>
+<div class="card"><div class="n">${active}</div><div class="l">Consentimientos vigentes</div></div>
 <div class="card"><div class="n">${(await bridgeAlive(env)) ? '<span class="ok">Activo</span>' : '<span class="err">Sin señal</span>'}</div><div class="l">Receptor del Synology</div></div>
 </div>
+<h2 id="consentimientos" style="display:flex;justify-content:space-between;align-items:center">Consentimientos (RGPD)
+<a class="btn" href="/panel/export/consentimientos.csv">⬇ Descargar todos (CSV)</a></h2>
+<div class="wrap"><table><tr><th>ID aceptación</th><th>Fecha y hora</th><th>Cuenta</th><th>Coche</th><th>IP</th><th>Ubicación (IP)</th><th>Dispositivo</th><th>Idioma</th><th>Versión</th><th>Huella registro</th><th>Estado</th><th>Descargar</th></tr>${consentRows || '<tr><td colspan="12" class="muted">Aún no se ha registrado ningún consentimiento.</td></tr>'}</table></div>
+<p class="muted">Cada fila es la evidencia de una aceptación expresa de la política de privacidad. «Huella registro» es el SHA-256 que permite detectar cualquier alteración. Descarga uno a uno (⬇) con el texto exacto aceptado, o todos juntos en CSV.</p>
 <h2>Tesla · clave de la app</h2>
 <div class="wrap" style="padding:14px 16px">
 <p>Clave pública publicada en <span class="mono">https://${esc(partner.domain)}${PUBLIC_KEY_PATH}</span>:
@@ -1161,6 +1340,8 @@ export default {
         if (request.method === "POST" && (url.pathname === "/panel/delete-device" || url.pathname === "/panel/delete-log")) return await handlePanelDelete(request, env, url);
         if (url.pathname === "/panel/export/usuarios.csv") return await handlePanelExport(env, "usuarios");
         if (url.pathname === "/panel/export/conexiones.csv") return await handlePanelExport(env, "conexiones");
+        if (url.pathname === "/panel/export/consentimientos.csv") return await handlePanelExport(env, "consentimientos");
+        if (url.pathname === "/panel/export/consentimiento.txt") return await handleConsentCertificate(env, url.searchParams.get("id") || "");
         return await handlePanel(env);
       }
       if (request.method === "GET" && url.pathname === "/health") {
@@ -1191,6 +1372,15 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/push/register") {
         return await handleRegisterPush(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/consent/accept") {
+        return await handleConsentAccept(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/consent/withdraw") {
+        return await handleConsentWithdraw(request, env);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/consent/mine") {
+        return await handleConsentMine(request, env);
       }
       if (url.pathname.startsWith("/v1/telemetry/")) {
         if (!isBridge(request, env)) return json({ error: "forbidden" }, 403);

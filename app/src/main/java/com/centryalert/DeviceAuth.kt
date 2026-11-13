@@ -149,6 +149,42 @@ object DeviceAuth {
         }
     }
 
+    /** Registers the RGPD consent evidence. Returns the server response, or null on failure. */
+    fun postConsent(context: Context, payload: JSONObject): JSONObject? {
+        val token = readToken(context) ?: runCatching { register(context) }.getOrNull() ?: return null
+        val connection = request("$API/v1/consent/accept", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        return try {
+            connection.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) JSONObject(body) else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Marks the consent as withdrawn on the server (best effort). */
+    fun withdrawConsent(context: Context) {
+        val token = readToken(context) ?: return
+        val connection = request("$API/v1/consent/withdraw", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write("{}".toByteArray()) }
+            connection.responseCode
+        } catch (_: Exception) {
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun unlinkTesla(context: Context) {
         val token = readToken(context) ?: return
         val connection = request("$API/v1/tesla/unlink", "POST", token).apply {
