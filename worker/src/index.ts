@@ -387,6 +387,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   const id = vehicle.vin || vehicle.id_s;
 
   const now = Math.floor(Date.now() / 1000);
+  await recordFleetStatus(env, token, vehicle.vin, now).catch(e => console.log("fleet_status_failed", String(e)));
   const snapshotRow = await env.DB.prepare(
     "SELECT data_encrypted, live_fetched_at FROM sentry_vehicle_snapshots WHERE owner_id = ?",
   ).bind(ownerId).first<{ data_encrypted: string; live_fetched_at: number }>();
@@ -425,6 +426,23 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
     }
     throw error;
   }
+}
+
+/** Once a day, asks Tesla whether the vehicle can stream Fleet Telemetry (doesn't wake the car). */
+async function recordFleetStatus(env: Env, token: string, vin: string, now: number): Promise<void> {
+  if (!vin) return;
+  const last = await env.DB.prepare("SELECT checked_at FROM sentry_fleet_status WHERE vin = ?").bind(vin).first<{ checked_at: number }>();
+  if (last && now - last.checked_at < 86_400) return;
+  let data: unknown;
+  try {
+    data = await fleet(env, token, "/api/1/vehicles/fleet_status", { method: "POST", body: JSON.stringify({ vins: [vin] }) });
+  } catch (error) {
+    data = { error: error instanceof TeslaError ? error.code : String(error), detail: error instanceof TeslaError ? error.detail : null };
+  }
+  await env.DB.prepare(
+    `INSERT INTO sentry_fleet_status (vin, data, checked_at) VALUES (?, ?, ?)
+     ON CONFLICT(vin) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at`,
+  ).bind(vin, JSON.stringify(data).slice(0, 4000), now).run();
 }
 
 async function storeSnapshot(env: Env, ownerId: string, summary: Summary, liveFetchedAt: number): Promise<void> {
