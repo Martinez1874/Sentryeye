@@ -2,6 +2,8 @@ name = "centryalert-api"
 main = "src/index.ts"
 compatibility_date = "2026-11-12"
 workers_dev = true
+# Keep variables added in the dashboard (e.g. TESLA_PUBLIC_KEY_PEM) on each deploy.
+keep_vars = true
 
 [[d1_databases]]
 binding = "DB"

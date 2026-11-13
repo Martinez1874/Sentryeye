@@ -108,6 +108,55 @@ object DeviceAuth {
         }
     }
 
+    class ApiException(val code: String, val httpStatus: Int) : Exception(code)
+
+    /** Latest vehicle summary. `force` skips the server's "let the car sleep" shortcut. */
+    fun fetchSummary(context: Context, force: Boolean = false): VehicleSummary {
+        val token = readToken(context) ?: throw ApiException("tesla_not_linked", 404)
+        val connection = request("$API/v1/vehicle/summary" + if (force) "?force=1" else "", "GET", token)
+        try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code != 200) {
+                val error = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
+                throw ApiException(error.ifBlank { "http_$code" }, code)
+            }
+            return VehicleSummary.fromJson(JSONObject(body))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun unlinkTesla(context: Context) {
+        val token = readToken(context) ?: return
+        val connection = request("$API/v1/tesla/unlink", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write("{}".toByteArray()) }
+            val code = connection.responseCode
+            if (code !in 200..299) throw ApiException("http_$code", code)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Human-readable Spanish explanation for API error codes. */
+    fun describeError(error: Throwable): String = when ((error as? ApiException)?.code) {
+        "partner_not_registered" -> "La app aún no está registrada en la Fleet API de Tesla para esta región. Falta el paso de registro partner (ver docs)."
+        "tesla_reauth_required" -> "La autorización de Tesla ha caducado o se revocó. Vuelve a vincular la cuenta."
+        "tesla_scope_missing" -> "Falta un permiso en la autorización de Tesla. Vuelve a vincular la cuenta y acepta todos los permisos."
+        "wrong_region" -> "Tu cuenta Tesla pertenece a otra región. Hay que cambiar TESLA_AUDIENCE en el servidor."
+        "no_vehicles" -> "Tu cuenta Tesla no tiene vehículos asociados."
+        "rate_limited" -> "Demasiadas consultas a Tesla. Inténtalo en unos minutos."
+        "tesla_not_linked" -> "Cuenta Tesla sin vincular."
+        "device_auth_required" -> "Este teléfono no está registrado en el servidor. Vuelve a vincular la cuenta."
+        null -> "Sin conexión con el servidor. Comprueba tu conexión a Internet."
+        else -> "Error al consultar Tesla (${(error as ApiException).code})."
+    }
+
     fun startTeslaAuthorization(context: Context): String {
         val token = readToken(context) ?: register(context)
         val connection = request("$API/oauth/start", "GET", token)
