@@ -2,10 +2,8 @@
 
 ## Por qué no conectaba (diagnóstico de la versión 0.1.0)
 
-1. **`redirect_uri` distinto del registrado en Tesla.** El Worker envía
-   `https://centryalert-api.jose-martinez1874.workers.dev/oauth/callback`, pero en
-   Tesla Developer solo está registrado `https://josephkarlsen.sytes.net/oauth/callback`.
-   Tesla rechaza la autorización en su propia página y nunca vuelve a la app.
+1. ~~`redirect_uri` distinto~~ — **descartado**: la base de datos de producción tiene vinculaciones
+   correctas, así que el inicio de sesión con Tesla y el callback del Worker funcionan.
 2. **Allowed origin y dominio partner.** El origen permitido es `josephkarlsen.sytes.net`,
    que no es el dominio del Worker. Para usar la Fleet API hay que registrar la app
    (`POST /api/1/partner_accounts`) con un dominio que coincida con un *allowed origin*
@@ -18,7 +16,8 @@
 ## Pasos (una sola vez)
 
 ### 1. Tesla Developer (developer.tesla.com → tu app)
-- **Allowed Origin(s):** añade `https://centryalert-api.jose-martinez1874.workers.dev`
+El Redirect URI del Worker ya funciona. Para el registro partner hace falta además:
+- **Allowed Origin(s):** añade (si no está) `https://centryalert-api.jose-martinez1874.workers.dev`
 - **Allowed Redirect URI(s):** añade `https://centryalert-api.jose-martinez1874.workers.dev/oauth/callback`
 - Scopes: *Vehicle Information* y *Vehicle Location*.
 
@@ -31,7 +30,10 @@ Guarda `private-key.pem` fuera del repositorio. Copia el contenido de `public-ke
 Worker como variable `TESLA_PUBLIC_KEY_PEM` (Cloudflare → Worker → Settings → Variables).
 El Worker la sirve en `https://centryalert-api.jose-martinez1874.workers.dev/.well-known/appspecific/com.tesla.3p.public-key.pem`.
 
-### 3. Secretos y migración
+### 3. Secretos, migración y despliegue
+La migración `0003` ya está aplicada en `centryalert-db`. El Worker se despliega solo con GitHub Actions
+(`deploy-worker.yml`) al hacer merge a `main`, usando el secreto de repositorio `CLOUDFLARE_API_TOKEN`
+(plantilla "Edit Cloudflare Workers"). A mano sería:
 ```bash
 cd worker
 npx wrangler secret put TESLA_CLIENT_SECRET
