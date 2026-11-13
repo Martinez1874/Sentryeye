@@ -72,8 +72,9 @@ internal data class Palette(
 )
 
 internal val DarkPalette = Palette(
-    bg = Color(0xFF070708), panel = Color(0xFF16171A), chip = Color(0xFF26272B), text = Color.White,
-    muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF18191B), dark = true,
+    // Same charcoal as the background of the car renders, so the car blends into the app.
+    bg = Color(0xFF161719), panel = Color(0xFF1F2023), chip = Color(0xFF2B2C30), text = Color.White,
+    muted = Color(0xFF9A9CA2), divider = Color(0xFF2B2C30), nav = Color(0xFF1C1D20), dark = true,
 )
 private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
@@ -406,7 +407,7 @@ internal fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> U
     val pal = LocalPal.current
     Box(
         Modifier.fillMaxSize()
-            .background(Color(0xFF050506))
+            .background(Color(0xFF161719))
             .background(Brush.radialGradient(listOf(Red.copy(alpha = .38f), Color.Transparent), Offset(540f, 330f), 900f))
     ) {
         Column(
@@ -419,8 +420,8 @@ internal fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> U
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().aspectRatio(1.9f)) {
                 Image(painterResource(R.drawable.car_front_dark), "Vehículo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF050506), .15f to Color.Transparent, .8f to Color.Transparent, 1f to Color(0xFF050506))))
-                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF050506), .1f to Color.Transparent, .9f to Color.Transparent, 1f to Color(0xFF050506))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF161719), .15f to Color.Transparent, .8f to Color.Transparent, 1f to Color(0xFF161719))))
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF161719), .1f to Color.Transparent, .9f to Color.Transparent, 1f to Color(0xFF161719))))
             }
             Text(
                 "Monitoriza tu Tesla y recibe\nalertas en tiempo real", color = Color.White, fontSize = 18.sp,
@@ -499,12 +500,16 @@ internal fun HomeScreen(
                     if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
                 }
             }
-            // Coche pequeño + estado + batería
+            // Coche grande sobre el fondo + estado + batería
+            item {
+                Image(
+                    painterResource(carImage(paint)), model,
+                    Modifier.fillMaxWidth().aspectRatio(1.70f), contentScale = ContentScale.Fit,
+                )
+            }
             item {
                 Panel(padding = 14.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(carImage(paint)), model, Modifier.size(width = 120.dp, height = 61.dp), contentScale = ContentScale.Fit)
-                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val (status, color) = when {
@@ -847,7 +852,7 @@ internal fun SettingsScreen(
                 Text("Tema de la app", color = pal.text, fontSize = 15.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    ThemeOption("Oscuro", theme == "dark", Brush.linearGradient(listOf(Color(0xFF1B1C1F), Color(0xFF050506)))) { onTheme("dark") }
+                    ThemeOption("Oscuro", theme == "dark", Brush.linearGradient(listOf(Color(0xFF1B1C1F), Color(0xFF161719)))) { onTheme("dark") }
                     ThemeOption("Claro", theme == "light", Brush.linearGradient(listOf(Color.White, Color(0xFFD9DADD)))) { onTheme("light") }
                     ThemeOption("Automático", theme == "auto", Brush.linearGradient(0f to Color(0xFF1446A0), .5f to Color(0xFF1446A0), .5f to Color(0xFF0B0C0E), 1f to Color(0xFF0B0C0E))) { onTheme("auto") }
                 }
