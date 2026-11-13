@@ -63,6 +63,10 @@ object DeviceAuth {
         }
     }
 
+    private val USER_AGENT =
+        "CentryAlert/${BuildConfig.VERSION_NAME} (Android ${android.os.Build.VERSION.RELEASE}; " +
+            "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL})".replace(Regex("[^\\x20-\\x7E]"), "")
+
     private fun request(url: String, method: String, bearer: String? = null): HttpURLConnection {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -70,6 +74,7 @@ object DeviceAuth {
             readTimeout = 20000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", USER_AGENT)
             if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
         }
         return connection

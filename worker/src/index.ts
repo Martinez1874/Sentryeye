@@ -13,7 +13,12 @@ export interface Env {
   BRIDGE_SECRET?: string;
   /** Firebase service-account JSON (secret) used to send push notifications through FCM HTTP v1. */
   FCM_SERVICE_ACCOUNT?: string;
+  /** Internal web panel (/panel) credentials (secrets). */
+  PANEL_USER?: string;
+  PANEL_PASSWORD?: string;
 }
+
+interface ExecCtx { waitUntil(promise: Promise<unknown>): void }
 
 const TESLA_AUTHORIZE = "https://auth.tesla.com/oauth2/v3/authorize";
 const TESLA_TOKEN = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token";
@@ -679,6 +684,184 @@ async function sendPush(env: Env, target: { device_id: string; fcm_token: string
   return response.ok;
 }
 
+// ---------- Access log + internal panel (/panel) ----------
+
+const LOGGED_PATHS = new Set(["/v1/vehicle/summary", "/v1/tesla/status", "/v1/push/register", "/oauth/start", "/v1/me", "/v1/tesla/unlink"]);
+const ACCESS_LOG_RETENTION_S = 90 * 86400;
+
+/** "CentryAlert/0.4.0 (Android 14; Samsung SM-S918B)" → parts. */
+function parseAppAgent(ua: string): { app: string | null; os: string | null; model: string | null } {
+  const m = /CentryAlert\/([\w.-]+)\s*\(([^;)]*);?\s*([^)]*)\)/.exec(ua);
+  if (m) return { app: m[1], os: m[2].trim() || null, model: m[3].trim() || null };
+  const android = /Android ([\d.]+)/.exec(ua);
+  return { app: null, os: android ? `Android ${android[1]}` : (ua ? ua.slice(0, 60) : null), model: null };
+}
+
+async function logAccess(request: Request, env: Env, path: string): Promise<void> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return;
+  const cf = (request as unknown as { cf?: Record<string, unknown> }).cf ?? {};
+  const agent = parseAppAgent(request.headers.get("user-agent") || "");
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO sentry_access_log (device_id, ip, country, city, os, model, app_version, path, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    deviceId, request.headers.get("cf-connecting-ip"), typeof cf.country === "string" ? cf.country : null,
+    typeof cf.city === "string" ? cf.city : null, agent.os, agent.model, agent.app, path, now,
+  ).run();
+  if (Math.random() < 0.02) {
+    await env.DB.prepare("DELETE FROM sentry_access_log WHERE created_at < ?").bind(now - ACCESS_LOG_RETENTION_S).run();
+  }
+}
+
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const madrid = new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", dateStyle: "short", timeStyle: "medium" });
+const fmt = (t: number | null | undefined) => (t ? madrid.format(new Date(t * 1000)) : "—");
+
+async function hmacHex(secret: string, data: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function panelSecret(env: Env): string {
+  return `${env.PANEL_PASSWORD}|${env.CENTRYALERT_ENCRYPTION_KEY}`;
+}
+
+async function panelSession(request: Request, env: Env): Promise<boolean> {
+  if (!env.PANEL_USER || !env.PANEL_PASSWORD) return false;
+  const cookie = /(?:^|;\s*)ca_panel=([^;]+)/.exec(request.headers.get("cookie") || "")?.[1];
+  if (!cookie) return false;
+  const [exp, sig] = decodeURIComponent(cookie).split(".");
+  if (!exp || !sig || Number(exp) < Date.now() / 1000) return false;
+  return timingSafeEqual(sig, await hmacHex(panelSecret(env), `panel:${exp}`));
+}
+
+const PANEL_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+  "x-robots-tag": "noindex, nofollow",
+};
+
+function panelPage(title: string, body: string, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#070708;color:#f2f2f2}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 22px;border-bottom:1px solid #222;background:#0e0f11}
+.brand{font-size:20px;font-weight:600}.brand b{color:#e82127;font-weight:600}
+main{padding:20px 22px;max-width:1400px;margin:0 auto}h2{font-size:16px;margin:26px 0 10px;color:#ddd}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.card{background:#16171a;border-radius:12px;padding:14px}.card .n{font-size:26px;font-weight:600}.card .l{color:#9a9ca2;font-size:12px}
+.wrap{overflow-x:auto;background:#16171a;border-radius:12px}table{border-collapse:collapse;width:100%;min-width:900px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid #222;white-space:nowrap}th{color:#9a9ca2;font-weight:500;font-size:12px;background:#121315;position:sticky;top:0}
+tr:last-child td{border-bottom:0}.ok{color:#34c759}.no{color:#9a9ca2}.warn{color:#f5c518}.err{color:#ff5a5f}
+a,button{color:#fff}.btn{background:#26272b;border:0;border-radius:8px;padding:8px 14px;text-decoration:none;font:inherit;cursor:pointer}
+.login{max-width:360px;margin:12vh auto;background:#16171a;border-radius:14px;padding:26px}
+.login input{width:100%;padding:11px 12px;margin:6px 0 14px;border-radius:8px;border:1px solid #2a2b2e;background:#0b0c0e;color:#fff;font:inherit}
+.login button{width:100%;background:#e82127;border:0;border-radius:10px;padding:12px;font:inherit;font-weight:600;color:#fff;cursor:pointer}
+.muted{color:#9a9ca2}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+</style><body>${body}</body></html>`, { status, headers: { ...PANEL_HEADERS, ...extra } });
+}
+
+function loginForm(message = ""): string {
+  return `<form class="login" method="post" action="/panel/login">
+<div class="brand" style="text-align:center;margin-bottom:18px">Centry<b>Alert</b> · Panel</div>
+${message ? `<p class="err">${esc(message)}</p>` : ""}
+<label>Usuario<input name="user" autocomplete="username" required></label>
+<label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+<button>Entrar</button></form>`;
+}
+
+async function handlePanelLogin(request: Request, env: Env): Promise<Response> {
+  if (!env.PANEL_USER || !env.PANEL_PASSWORD) return panelPage("Panel", loginForm("El panel no está configurado (faltan PANEL_USER y PANEL_PASSWORD)."), 503);
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const now = Math.floor(Date.now() / 1000);
+  const attempts = await env.DB.prepare("SELECT fails, window_start FROM sentry_panel_logins WHERE ip = ?").bind(ip).first<{ fails: number; window_start: number }>();
+  const recent = attempts && now - attempts.window_start < 900 ? attempts.fails : 0;
+  if (recent >= 8) return panelPage("Panel", loginForm("Demasiados intentos. Espera 15 minutos."), 429);
+  const form = await request.formData().catch(() => null);
+  const user = String(form?.get("user") ?? "");
+  const password = String(form?.get("password") ?? "");
+  const ok = timingSafeEqual(await sha256Hex(user), await sha256Hex(env.PANEL_USER))
+    && timingSafeEqual(await sha256Hex(password), await sha256Hex(env.PANEL_PASSWORD));
+  if (!ok) {
+    await env.DB.prepare(
+      `INSERT INTO sentry_panel_logins (ip, fails, window_start) VALUES (?, 1, ?)
+       ON CONFLICT(ip) DO UPDATE SET fails = CASE WHEN ? - window_start < 900 THEN fails + 1 ELSE 1 END,
+         window_start = CASE WHEN ? - window_start < 900 THEN window_start ELSE ? END`,
+    ).bind(ip, now, now, now, now).run();
+    return panelPage("Panel", loginForm("Usuario o contraseña incorrectos."), 401);
+  }
+  await env.DB.prepare("DELETE FROM sentry_panel_logins WHERE ip = ?").bind(ip).run();
+  const exp = now + 12 * 3600;
+  const token = `${exp}.${await hmacHex(panelSecret(env), `panel:${exp}`)}`;
+  return new Response(null, {
+    status: 303,
+    headers: { location: "/panel", "set-cookie": `ca_panel=${encodeURIComponent(token)}; Path=/panel; Max-Age=43200; HttpOnly; Secure; SameSite=Strict` },
+  });
+}
+
+async function handlePanel(env: Env): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const devices = (await env.DB.prepare(
+    `SELECT d.device_id, d.created_at, d.revoked_at, c.updated_at AS linked_at, v.vin, p.updated_at AS push_at,
+            t.status AS telemetry, l.ip, l.country, l.city, l.os, l.model, l.app_version, l.created_at AS seen_at,
+            (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits24
+       FROM sentry_devices d
+       LEFT JOIN sentry_tesla_credentials c ON c.owner_id = d.device_id
+       LEFT JOIN sentry_device_vins v ON v.device_id = d.device_id
+       LEFT JOIN sentry_push_tokens p ON p.device_id = d.device_id
+       LEFT JOIN sentry_telemetry_vehicles t ON t.vin = v.vin
+       LEFT JOIN sentry_access_log l ON l.id = (SELECT MAX(id) FROM sentry_access_log x WHERE x.device_id = d.device_id)
+      ORDER BY COALESCE(l.created_at, c.updated_at, d.created_at) DESC LIMIT 500`,
+  ).bind(now - 86400).all<Record<string, any>>()).results ?? [];
+  const log = (await env.DB.prepare(
+    "SELECT device_id, ip, country, city, os, model, app_version, path, created_at FROM sentry_access_log ORDER BY id DESC LIMIT 200",
+  ).all<Record<string, any>>()).results ?? [];
+
+  const linked = devices.filter(d => d.linked_at).length;
+  const active24 = devices.filter(d => d.seen_at && now - d.seen_at < 86400).length;
+  const push = devices.filter(d => d.push_at).length;
+  const realtime = devices.filter(d => d.telemetry === "configured").length;
+  const short = (id: string) => esc(String(id).slice(0, 8));
+  const vin = (v: string | null) => (v ? `…${esc(String(v).slice(-6))}` : '<span class="no">—</span>');
+  const place = (r: any) => esc([r.city, r.country].filter(Boolean).join(", ") || "—");
+  const yes = (v: unknown, label = "Sí") => (v ? `<span class="ok">${label}</span>` : '<span class="no">No</span>');
+
+  const deviceRows = devices.map(d => `<tr>
+<td class="mono">${short(d.device_id)}</td><td>${fmt(d.created_at)}</td>
+<td>${d.linked_at ? `<span class="ok">Vinculada</span> <span class="muted">${fmt(d.linked_at)}</span>` : '<span class="no">No</span>'}</td>
+<td class="mono">${vin(d.vin)}</td><td>${yes(d.push_at, "Activas")}</td>
+<td>${d.telemetry === "configured" ? '<span class="ok">Activo</span>' : d.telemetry === "error" ? '<span class="err">Rechazado</span>' : '<span class="no">—</span>'}</td>
+<td>${fmt(d.seen_at)}</td><td class="mono">${esc(d.ip ?? "—")}</td><td>${place(d)}</td>
+<td>${esc(d.os ?? "—")}</td><td>${esc(d.model ?? "—")}</td><td>${esc(d.app_version ?? "—")}</td><td>${esc(d.hits24 ?? 0)}</td>
+</tr>`).join("");
+  const logRows = log.map(r => `<tr><td>${fmt(r.created_at)}</td><td class="mono">${short(r.device_id)}</td><td class="mono">${esc(r.ip ?? "—")}</td>
+<td>${place(r)}</td><td>${esc(r.os ?? "—")}</td><td>${esc(r.model ?? "—")}</td><td>${esc(r.app_version ?? "—")}</td><td class="mono">${esc(r.path)}</td></tr>`).join("");
+
+  return panelPage("CentryAlert · Panel", `<header><div class="brand">Centry<b>Alert</b> · Panel interno</div>
+<div><span class="muted">${fmt(now)} (hora de Madrid)</span> &nbsp; <a class="btn" href="/panel">Actualizar</a> <a class="btn" href="/panel/logout">Salir</a></div></header>
+<main>
+<div class="cards">
+<div class="card"><div class="n">${devices.length}</div><div class="l">Móviles registrados</div></div>
+<div class="card"><div class="n">${linked}</div><div class="l">Con cuenta Tesla vinculada</div></div>
+<div class="card"><div class="n">${active24}</div><div class="l">Conectados en 24 h</div></div>
+<div class="card"><div class="n">${push}</div><div class="l">Notificaciones activas</div></div>
+<div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
+</div>
+<h2>Usuarios y dispositivos</h2>
+<div class="wrap"><table><tr><th>Dispositivo</th><th>Alta</th><th>Cuenta Tesla</th><th>Coche</th><th>Notificaciones</th><th>Tiempo real</th>
+<th>Última conexión</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Conex. 24 h</th></tr>${deviceRows || '<tr><td colspan="13" class="muted">Sin dispositivos.</td></tr>'}</table></div>
+<h2>Últimas 200 conexiones</h2>
+<div class="wrap"><table><tr><th>Fecha y hora</th><th>Dispositivo</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Petición</th></tr>${logRows || '<tr><td colspan="8" class="muted">Aún no hay conexiones registradas.</td></tr>'}</table></div>
+<p class="muted">Las conexiones se guardan 90 días. La ubicación es aproximada (según la IP).</p>
+</main>`);
+}
+
 // ---------- Owner-only setup helpers ----------
 
 function appDomain(env: Env): string {
@@ -745,9 +928,21 @@ async function handleDiagnostics(request: Request, env: Env): Promise<Response> 
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecCtx): Promise<Response> {
     const url = new URL(request.url);
+    if (LOGGED_PATHS.has(url.pathname)) {
+      const pending = logAccess(request, env, url.pathname).catch(e => console.log("access_log_failed", String(e)));
+      if (ctx) ctx.waitUntil(pending);
+    }
     try {
+      if (url.pathname === "/panel" || url.pathname.startsWith("/panel/")) {
+        if (request.method === "POST" && url.pathname === "/panel/login") return await handlePanelLogin(request, env);
+        if (url.pathname === "/panel/logout") {
+          return new Response(null, { status: 303, headers: { location: "/panel", "set-cookie": "ca_panel=; Path=/panel; Max-Age=0; HttpOnly; Secure; SameSite=Strict" } });
+        }
+        if (!(await panelSession(request, env))) return panelPage("CentryAlert · Panel", loginForm());
+        return await handlePanel(env);
+      }
       if (request.method === "GET" && url.pathname === "/health") {
         return json({ ok: true, service: "CentryAlert API" });
       }
