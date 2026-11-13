@@ -270,7 +270,7 @@ type Usage = { n: number };
 async function fleet(env: Env, token: string, path: string, init: RequestInit = {}, usage?: Usage): Promise<any> {
   const response = await fetch(`${env.TESLA_AUDIENCE}${path}`, {
     ...init,
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers || {}) },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(Object(init).headers || {}) },
   });
   if (usage && response.status < 500) usage.n++;
   const text = await response.text();
@@ -463,7 +463,7 @@ async function handleConsentAccept(request: Request, env: Env): Promise<Response
   const cf = (request as unknown as { cf?: Record<string, unknown> }).cf ?? {};
   const agent = parseAppAgent(request.headers.get("user-agent") || "");
   const now = Math.floor(Date.now() / 1000);
-  const record: Record<string, unknown> = {
+  const record: Record<string, any> = Object({
     consent_id: crypto.randomUUID(), device_id: deviceId, action: "accept",
     accepted_at: now, local_time: typeof body.local_time === "string" ? body.local_time.slice(0, 64) : null,
     tz: typeof body.tz === "string" ? body.tz.slice(0, 64) : null,
@@ -473,7 +473,7 @@ async function handleConsentAccept(request: Request, env: Env): Promise<Response
     os: agent.os, model: agent.model, app_version: agent.app,
     legal_version: version, language: typeof body.language === "string" ? body.language.slice(0, 8) : null,
     text_sha256: textHash, disclaimer_version: disclaimerVersion, disclaimer_sha256: disclaimerHash,
-  };
+  });
   record.record_sha256 = await consentRecordHash(record);
   await env.DB.prepare(
     `INSERT INTO sentry_consents
@@ -962,7 +962,9 @@ function partnerDomain(env: Env): string {
 
 /** Compares the public key published on the domain with the one Tesla has registered. */
 async function partnerCheck(env: Env, domain: string): Promise<Record<string, unknown>> {
-  const out: Record<string, unknown> = { domain };
+  // Object(...) is a runtime no-op for objects but types as `any`, so the plain JS
+  // pasted into Cloudflare's editor doesn't flag the dynamic properties below (ts2339).
+  const out: Record<string, any> = Object({ domain });
   if (domain === appDomain(env) && env.TESLA_PUBLIC_KEY_PEM) {
     // A Worker cannot fetch its own workers.dev URL: read the key it serves directly.
     const text = env.TESLA_PUBLIC_KEY_PEM.trim();
@@ -970,7 +972,7 @@ async function partnerCheck(env: Env, domain: string): Promise<Record<string, un
     out.published_ok = /BEGIN PUBLIC KEY/.test(text);
     out.published_key = out.published_ok ? text : null;
   } else try {
-    const res = await fetch(`https://${domain}${PUBLIC_KEY_PATH}`, { cf: { cacheTtl: 0 } } as RequestInit);
+    const res = await fetch(`https://${domain}${PUBLIC_KEY_PATH}`, Object({ cf: { cacheTtl: 0 } }));
     const text = (await res.text()).trim();
     out.published_status = res.status;
     out.published_ok = res.ok && /BEGIN PUBLIC KEY/.test(text);
@@ -1430,7 +1432,7 @@ async function handleRegisterPartner(env: Env): Promise<Response> {
 
 async function handleDiagnostics(request: Request, env: Env): Promise<Response> {
   const domain = appDomain(env);
-  const checks: Record<string, unknown> = {
+  const checks: Record<string, any> = Object({
     redirect_uri: env.TESLA_REDIRECT_URI,
     redirect_uri_must_be_registered_in_tesla_dashboard: true,
     allowed_origin_expected: `https://${domain}`,
@@ -1440,7 +1442,7 @@ async function handleDiagnostics(request: Request, env: Env): Promise<Response> 
     public_key_configured: !!env.TESLA_PUBLIC_KEY_PEM,
     public_key_url: `https://${domain}${PUBLIC_KEY_PATH}`,
     served_by_this_worker: new URL(request.url).hostname === domain,
-  };
+  });
   try {
     const token = await partnerToken(env);
     checks.partner_token = "ok";
