@@ -3,3 +3,5 @@ certs/
 keys/
 data/
 bridge/node_modules/
+
+centryalert.env

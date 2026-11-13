@@ -19,7 +19,7 @@ Tesla ──(mTLS :8443)──▶ Synology: fleet-telemetry → mosquitto → pu
 1. **Carpeta**: en File Station crea `docker/centryalert-telemetry` y copia dentro el contenido de esta carpeta
    `telemetry/` del repositorio (`docker-compose.yml`, `config/`, `bridge/`, `scripts/`, `.env.example`).
 2. **Clave privada**: crea la subcarpeta `keys/` y copia tu `private-key.pem` dentro con ese nombre exacto.
-3. **.env**: copia `.env.example` como `.env` y rellena `BRIDGE_SECRET` con el mismo valor que pondrás en Cloudflare.
+3. **.env**: copia `centryalert.env.example` como `centryalert.env` y rellena `BRIDGE_SECRET` con el mismo valor que pondrás en Cloudflare.
 4. **Certificado**: DSM → Panel de control → **Programador de tareas** → Crear → Tarea programada → Script definido por el usuario:
    - Usuario: **root** · Programación: **diaria**
    - Script: `sh /volume1/docker/centryalert-telemetry/scripts/copy-dsm-cert.sh josephkarlsen.sytes.net`
@@ -36,4 +36,4 @@ Tesla ──(mTLS :8443)──▶ Synology: fleet-telemetry → mosquitto → pu
 
 ## Seguridad
 - Solo se publica el puerto 8443 (el del coche). MQTT y el proxy de Tesla **no** son accesibles desde Internet.
-- `keys/`, `certs/`, `data/` y `.env` nunca deben subirse a GitHub (están en `.gitignore`).
+- `keys/`, `certs/`, `data/` y `centryalert.env` nunca deben subirse a GitHub (están en `.gitignore`).

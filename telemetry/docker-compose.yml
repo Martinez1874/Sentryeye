@@ -63,7 +63,7 @@ services:
     depends_on: [mosquitto, tesla-proxy]
     working_dir: /app
     command: sh -c "npm install --omit=dev --no-audit --no-fund && node bridge.mjs"
-    env_file: .env
+    env_file: centryalert.env
     environment:
       MQTT_URL: mqtt://mosquitto:1883
       PROXY_URL: https://tesla-proxy:4444
