@@ -1,6 +1,6 @@
 # CentryAlert — receptor de Fleet Telemetry para Synology (Container Manager → Proyecto)
 # Carpeta en el NAS: /volume1/docker/centryalert-telemetry
-name: centryalert-telemetry
+version: "3.8"
 
 services:
   mosquitto:
@@ -28,9 +28,7 @@ services:
     container_name: centryalert-tesla-proxy
     restart: unless-stopped
     user: "0:0"
-    depends_on:
-      proxy-cert:
-        condition: service_completed_successfully
+    depends_on: [proxy-cert]
     environment:
       TESLA_HTTP_PROXY_TLS_CERT: /config/proxy-tls-cert.pem
       TESLA_HTTP_PROXY_TLS_KEY: /config/proxy-tls-key.pem
