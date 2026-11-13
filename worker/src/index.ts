@@ -784,6 +784,7 @@ a,button{color:#fff}.btn{background:#26272b;border:0;border-radius:8px;padding:8
 .login{max-width:360px;margin:12vh auto;background:#16171a;border-radius:14px;padding:26px}
 .login input{width:100%;padding:11px 12px;margin:6px 0 14px;border-radius:8px;border:1px solid #2a2b2e;background:#0b0c0e;color:#fff;font:inherit}
 .login button{width:100%;background:#e82127;border:0;border-radius:10px;padding:12px;font:inherit;font-weight:600;color:#fff;cursor:pointer}
+.del{background:transparent;border:1px solid #5a1d20;color:#ff6b6f;padding:4px 10px;font-size:12px}.del:hover{background:#3a1215}form{margin:0}
 .muted{color:#9a9ca2}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 </style><body>${body}</body></html>`, { status, headers: { ...PANEL_HEADERS, ...extra } });
 }
@@ -888,9 +889,8 @@ async function handlePanelRegisterPartner(request: Request, env: Env): Promise<R
 <p><a class="btn" href="/panel">Volver al panel</a></p></main>`, res.ok ? 200 : 502);
 }
 
-async function handlePanel(env: Env): Promise<Response> {
-  const now = Math.floor(Date.now() / 1000);
-  const devices = (await env.DB.prepare(
+async function panelDevices(env: Env, now: number): Promise<Record<string, any>[]> {
+  return (await env.DB.prepare(
     `SELECT d.device_id, d.created_at, d.revoked_at, c.updated_at AS linked_at, v.vin, p.updated_at AS push_at,
             t.status AS telemetry, l.ip, l.country, l.city, l.os, l.model, l.app_version, l.created_at AS seen_at,
             (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits24
@@ -902,9 +902,85 @@ async function handlePanel(env: Env): Promise<Response> {
        LEFT JOIN sentry_access_log l ON l.id = (SELECT MAX(id) FROM sentry_access_log x WHERE x.device_id = d.device_id)
       ORDER BY COALESCE(l.created_at, c.updated_at, d.created_at) DESC LIMIT 500`,
   ).bind(now - 86400).all<Record<string, any>>()).results ?? [];
-  const log = (await env.DB.prepare(
-    "SELECT device_id, ip, country, city, os, model, app_version, path, created_at FROM sentry_access_log ORDER BY id DESC LIMIT 200",
-  ).all<Record<string, any>>()).results ?? [];
+}
+
+async function panelLog(env: Env, limit: number): Promise<Record<string, any>[]> {
+  return (await env.DB.prepare(
+    "SELECT id, device_id, ip, country, city, os, model, app_version, path, created_at FROM sentry_access_log ORDER BY id DESC LIMIT ?",
+  ).bind(limit).all<Record<string, any>>()).results ?? [];
+}
+
+function csv(rows: (string | number | null | undefined)[][]): string {
+  const cell = (v: unknown) => { const t = String(v ?? ""); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  // BOM + ";" so Excel in Spanish opens it with accents and columns correctly.
+  return "\uFEFF" + rows.map(r => r.map(cell).join(";")).join("\r\n") + "\r\n";
+}
+
+async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones"): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  let body: string;
+  if (kind === "usuarios") {
+    const devices = await panelDevices(env, now);
+    body = csv([
+      ["Dispositivo", "Alta", "Cuenta Tesla vinculada", "Coche (VIN)", "Notificaciones", "Tiempo real", "Última conexión", "IP", "Ciudad", "País", "Sistema", "Modelo", "App", "Conexiones 24 h"],
+      ...devices.map(d => [d.device_id, fmt(d.created_at), d.linked_at ? fmt(d.linked_at) : "No", d.vin ? `…${String(d.vin).slice(-6)}` : "",
+        d.push_at ? "Sí" : "No", d.telemetry ?? "", fmt(d.seen_at), d.ip, d.city, d.country, d.os, d.model, d.app_version, d.hits24]),
+    ]);
+  } else {
+    const log = await panelLog(env, 50_000);
+    body = csv([
+      ["Fecha y hora", "Dispositivo", "IP", "Ciudad", "País", "Sistema", "Modelo", "App", "Petición"],
+      ...log.map(r => [fmt(r.created_at), r.device_id, r.ip, r.city, r.country, r.os, r.model, r.app_version, r.path]),
+    ]);
+  }
+  const date = new Date().toISOString().slice(0, 10);
+  return new Response(body, {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="centryalert-${kind}-${date}.csv"`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+/** Deletes one phone and everything stored for it (Tesla authorization, snapshot, push, history). */
+async function deleteDevice(env: Env, deviceId: string): Promise<void> {
+  for (const sql of [
+    "DELETE FROM sentry_tesla_credentials WHERE owner_id = ?",
+    "DELETE FROM sentry_vehicle_snapshots WHERE owner_id = ?",
+    "DELETE FROM sentry_oauth_states WHERE owner_id = ?",
+    "DELETE FROM sentry_device_vins WHERE device_id = ?",
+    "DELETE FROM sentry_push_tokens WHERE device_id = ?",
+    "DELETE FROM sentry_access_log WHERE device_id = ?",
+    "DELETE FROM sentry_devices WHERE device_id = ?",
+  ]) await env.DB.prepare(sql).bind(deviceId).run();
+}
+
+async function handlePanelDelete(request: Request, env: Env, url: URL): Promise<Response> {
+  const form = await request.formData().catch(() => null);
+  if (url.pathname === "/panel/delete-log") {
+    const id = Number(form?.get("id"));
+    if (Number.isInteger(id) && id > 0) await env.DB.prepare("DELETE FROM sentry_access_log WHERE id = ?").bind(id).run();
+    return new Response(null, { status: 303, headers: { location: "/panel#conexiones" } });
+  }
+  const deviceId = String(form?.get("device") ?? "");
+  if (!/^[0-9a-f-]{36}$/.test(deviceId)) return new Response(null, { status: 303, headers: { location: "/panel" } });
+  if (form?.get("confirm") !== "1") {
+    return panelPage("Confirmar borrado", `<header><div class="brand">Centry<b>Alert</b> · Confirmar borrado</div></header><main>
+<h2>¿Borrar el dispositivo <span class="mono">${esc(deviceId.slice(0, 8))}</span>?</h2>
+<p>Se borrarán su autorización de Tesla, sus datos, su token de notificaciones y su historial de conexiones. <b>No se puede deshacer.</b>
+Si ese móvil vuelve a abrir la app, tendrá que vincular la cuenta Tesla de nuevo.</p>
+<form method="post" action="/panel/delete-device" style="display:inline"><input type="hidden" name="device" value="${esc(deviceId)}"><input type="hidden" name="confirm" value="1">
+<button class="btn" style="background:#e82127">Sí, borrar</button></form> &nbsp; <a class="btn" href="/panel">Cancelar</a></main>`);
+  }
+  await deleteDevice(env, deviceId);
+  return new Response(null, { status: 303, headers: { location: "/panel" } });
+}
+
+async function handlePanel(env: Env): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const devices = await panelDevices(env, now);
+  const log = await panelLog(env, 200);
 
   const partner = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) })) as Record<string, any>;
   const linked = devices.filter(d => d.linked_at).length;
@@ -923,9 +999,11 @@ async function handlePanel(env: Env): Promise<Response> {
 <td>${d.telemetry === "configured" ? '<span class="ok">Activo</span>' : d.telemetry === "error" ? '<span class="err">Rechazado</span>' : '<span class="no">—</span>'}</td>
 <td>${fmt(d.seen_at)}</td><td class="mono">${esc(d.ip ?? "—")}</td><td>${place(d)}</td>
 <td>${esc(d.os ?? "—")}</td><td>${esc(d.model ?? "—")}</td><td>${esc(d.app_version ?? "—")}</td><td>${esc(d.hits24 ?? 0)}</td>
+<td><form method="post" action="/panel/delete-device"><input type="hidden" name="device" value="${esc(d.device_id)}"><button class="btn del" title="Borrar este dispositivo">Borrar</button></form></td>
 </tr>`).join("");
   const logRows = log.map(r => `<tr><td>${fmt(r.created_at)}</td><td class="mono">${short(r.device_id)}</td><td class="mono">${esc(r.ip ?? "—")}</td>
-<td>${place(r)}</td><td>${esc(r.os ?? "—")}</td><td>${esc(r.model ?? "—")}</td><td>${esc(r.app_version ?? "—")}</td><td class="mono">${esc(r.path)}</td></tr>`).join("");
+<td>${place(r)}</td><td>${esc(r.os ?? "—")}</td><td>${esc(r.model ?? "—")}</td><td>${esc(r.app_version ?? "—")}</td><td class="mono">${esc(r.path)}</td>
+<td><form method="post" action="/panel/delete-log"><input type="hidden" name="id" value="${esc(r.id)}"><button class="btn del" title="Borrar esta conexión">Borrar</button></form></td></tr>`).join("");
 
   return panelPage("CentryAlert · Panel", `<header><div class="brand">Centry<b>Alert</b> · Panel interno</div>
 <div><span class="muted">${fmt(now)} (hora de Madrid)</span> &nbsp; <a class="btn" href="/panel">Actualizar</a> <a class="btn" href="/panel/logout">Salir</a></div></header>
@@ -950,11 +1028,11 @@ ${partner.match === true ? ' · <span class="ok">Coinciden ✔</span>' : partner
 <button class="btn" style="background:#e82127">Registrar / actualizar clave en Tesla</button>
 <span class="muted">&nbsp;Úsalo después de cambiar la clave pública publicada.</span></form>
 </div>
-<h2>Usuarios y dispositivos</h2>
+<h2 style="display:flex;justify-content:space-between;align-items:center">Usuarios y dispositivos <a class="btn" href="/panel/export/usuarios.csv">⬇ Descargar CSV</a></h2>
 <div class="wrap"><table><tr><th>Dispositivo</th><th>Alta</th><th>Cuenta Tesla</th><th>Coche</th><th>Notificaciones</th><th>Tiempo real</th>
-<th>Última conexión</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Conex. 24 h</th></tr>${deviceRows || '<tr><td colspan="13" class="muted">Sin dispositivos.</td></tr>'}</table></div>
-<h2>Últimas 200 conexiones</h2>
-<div class="wrap"><table><tr><th>Fecha y hora</th><th>Dispositivo</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Petición</th></tr>${logRows || '<tr><td colspan="8" class="muted">Aún no hay conexiones registradas.</td></tr>'}</table></div>
+<th>Última conexión</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Conex. 24 h</th><th></th></tr>${deviceRows || '<tr><td colspan="14" class="muted">Sin dispositivos.</td></tr>'}</table></div>
+<h2 id="conexiones" style="display:flex;justify-content:space-between;align-items:center">Últimas 200 conexiones <a class="btn" href="/panel/export/conexiones.csv">⬇ Descargar CSV (90 días)</a></h2>
+<div class="wrap"><table><tr><th>Fecha y hora</th><th>Dispositivo</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Petición</th><th></th></tr>${logRows || '<tr><td colspan="9" class="muted">Aún no hay conexiones registradas.</td></tr>'}</table></div>
 <p class="muted">Las conexiones se guardan 90 días. La ubicación es aproximada (según la IP).</p>
 </main>`);
 }
@@ -1039,6 +1117,9 @@ export default {
         }
         if (!(await panelSession(request, env))) return panelPage("CentryAlert · Panel", loginForm());
         if (request.method === "POST" && url.pathname === "/panel/register-partner") return await handlePanelRegisterPartner(request, env);
+        if (request.method === "POST" && (url.pathname === "/panel/delete-device" || url.pathname === "/panel/delete-log")) return await handlePanelDelete(request, env, url);
+        if (url.pathname === "/panel/export/usuarios.csv") return await handlePanelExport(env, "usuarios");
+        if (url.pathname === "/panel/export/conexiones.csv") return await handlePanelExport(env, "conexiones");
         return await handlePanel(env);
       }
       if (request.method === "GET" && url.pathname === "/health") {
