@@ -805,6 +805,59 @@ async function handlePanelLogin(request: Request, env: Env): Promise<Response> {
   });
 }
 
+const PARTNER_DOMAIN_DEFAULT = "josephkarlsen.sytes.net";
+
+/** Compares the public key published on the domain with the one Tesla has registered. */
+async function partnerCheck(env: Env, domain: string): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = { domain };
+  try {
+    const res = await fetch(`https://${domain}${PUBLIC_KEY_PATH}`, { cf: { cacheTtl: 0 } } as RequestInit);
+    const text = (await res.text()).trim();
+    out.published_status = res.status;
+    out.published_ok = res.ok && /BEGIN PUBLIC KEY/.test(text);
+    out.published_key = out.published_ok ? text : null;
+  } catch (error) {
+    out.published_status = 0;
+    out.published_error = String(error);
+  }
+  try {
+    const token = await partnerToken(env);
+    const res = await fetch(`${env.TESLA_AUDIENCE}/api/1/partner_accounts/public_key?domain=${encodeURIComponent(domain)}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const body = await res.json().catch(() => ({})) as any;
+    out.tesla_status = res.status;
+    const hex = body?.response?.public_key;
+    out.tesla_key_hex = typeof hex === "string" ? hex : null;
+  } catch (error) {
+    out.tesla_error = error instanceof TeslaError ? error.code : String(error);
+  }
+  // Tesla returns the uncompressed EC point in hex; compare it with the published PEM.
+  if (typeof out.published_key === "string" && typeof out.tesla_key_hex === "string") {
+    const der = decodeBase64(String(out.published_key).replace(/-----[^-]+-----/g, "").replace(/\s+/g, ""));
+    const point = Array.from(der.slice(-65), b => b.toString(16).padStart(2, "0")).join("");
+    out.match = point.toLowerCase() === String(out.tesla_key_hex).toLowerCase();
+  }
+  return out;
+}
+
+async function handlePanelRegisterPartner(request: Request, env: Env): Promise<Response> {
+  const form = await request.formData().catch(() => null);
+  const domain = String(form?.get("domain") || PARTNER_DOMAIN_DEFAULT).trim().toLowerCase();
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return panelPage("Panel", `<main><p class="err">Dominio no válido.</p><a class="btn" href="/panel">Volver</a></main>`, 400);
+  const token = await partnerToken(env);
+  const res = await fetch(`${env.TESLA_AUDIENCE}/api/1/partner_accounts`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ domain }),
+  });
+  const text = (await res.text()).slice(0, 1500);
+  return panelPage("Registro en Tesla", `<header><div class="brand">Centry<b>Alert</b> · Registro en Tesla</div></header><main>
+<h2>${res.ok ? '<span class="ok">Registrado correctamente</span>' : `<span class="err">Tesla ha respondido con error ${res.status}</span>`}</h2>
+<p>Dominio: <b>${esc(domain)}</b></p><div class="wrap" style="padding:12px"><pre class="mono" style="white-space:pre-wrap;margin:0">${esc(text)}</pre></div>
+<p><a class="btn" href="/panel">Volver al panel</a></p></main>`, res.ok ? 200 : 502);
+}
+
 async function handlePanel(env: Env): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   const devices = (await env.DB.prepare(
@@ -823,6 +876,7 @@ async function handlePanel(env: Env): Promise<Response> {
     "SELECT device_id, ip, country, city, os, model, app_version, path, created_at FROM sentry_access_log ORDER BY id DESC LIMIT 200",
   ).all<Record<string, any>>()).results ?? [];
 
+  const partner = await partnerCheck(env, PARTNER_DOMAIN_DEFAULT).catch(e => ({ domain: PARTNER_DOMAIN_DEFAULT, error: String(e) })) as Record<string, any>;
   const linked = devices.filter(d => d.linked_at).length;
   const active24 = devices.filter(d => d.seen_at && now - d.seen_at < 86400).length;
   const push = devices.filter(d => d.push_at).length;
@@ -852,6 +906,18 @@ async function handlePanel(env: Env): Promise<Response> {
 <div class="card"><div class="n">${active24}</div><div class="l">Conectados en 24 h</div></div>
 <div class="card"><div class="n">${push}</div><div class="l">Notificaciones activas</div></div>
 <div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
+</div>
+<h2>Tesla · clave de la app</h2>
+<div class="wrap" style="padding:14px 16px">
+<p>Clave pública publicada en <span class="mono">https://${esc(partner.domain)}${PUBLIC_KEY_PATH}</span>:
+${partner.published_ok ? '<span class="ok">Encontrada</span>' : `<span class="err">No encontrada (HTTP ${esc(partner.published_status ?? "—")})</span>`}</p>
+<p>Clave registrada en Tesla para ese dominio:
+${partner.tesla_key_hex ? '<span class="ok">Sí</span>' : `<span class="warn">No (HTTP ${esc(partner.tesla_status ?? partner.tesla_error ?? "—")})</span>`}
+${partner.match === true ? ' · <span class="ok">Coinciden ✔</span>' : partner.match === false ? ' · <span class="err">NO coinciden: pulsa «Registrar en Tesla»</span>' : ""}</p>
+<form method="post" action="/panel/register-partner" style="margin-top:10px">
+<input type="hidden" name="domain" value="${esc(partner.domain)}">
+<button class="btn" style="background:#e82127">Registrar / actualizar clave en Tesla</button>
+<span class="muted">&nbsp;Úsalo después de cambiar la clave pública publicada.</span></form>
 </div>
 <h2>Usuarios y dispositivos</h2>
 <div class="wrap"><table><tr><th>Dispositivo</th><th>Alta</th><th>Cuenta Tesla</th><th>Coche</th><th>Notificaciones</th><th>Tiempo real</th>
@@ -941,6 +1007,7 @@ export default {
           return new Response(null, { status: 303, headers: { location: "/panel", "set-cookie": "ca_panel=; Path=/panel; Max-Age=0; HttpOnly; Secure; SameSite=Strict" } });
         }
         if (!(await panelSession(request, env))) return panelPage("CentryAlert · Panel", loginForm());
+        if (request.method === "POST" && url.pathname === "/panel/register-partner") return await handlePanelRegisterPartner(request, env);
         return await handlePanel(env);
       }
       if (request.method === "GET" && url.pathname === "/health") {
