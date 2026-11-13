@@ -185,6 +185,26 @@ object DeviceAuth {
         }
     }
 
+    /** Asks the server to send a real push to this device. Returns the server's reason string. */
+    fun sendTestPush(context: Context): String {
+        val token = readToken(context) ?: return "no_device"
+        val connection = request("$API/v1/push/test", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        return try {
+            connection.outputStream.use { it.write("{}".toByteArray()) }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) JSONObject(body).optString("reason", "ok") else "http_$code"
+        } catch (e: Exception) {
+            "network_error"
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Alerts stored on the server that this phone has not shown yet (oldest first). */
     fun fetchPendingEvents(context: Context): org.json.JSONArray {
         val token = readToken(context) ?: return org.json.JSONArray()

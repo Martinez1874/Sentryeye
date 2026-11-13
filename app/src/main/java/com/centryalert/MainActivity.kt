@@ -970,7 +970,29 @@ internal fun SettingsScreen(
             }
             TextButton(onClick = {
                 Notifier.show(context, VehicleEvent(System.currentTimeMillis(), EventKind.LOCKED, "Notificación de prueba", "Así verás las alertas de tu Tesla.", System.currentTimeMillis()))
-            }) { Text("Enviar notificación de prueba", color = pal.muted, fontSize = 13.sp) }
+            }) { Text("Probar notificación local", color = pal.muted, fontSize = 13.sp) }
+            val pushScope = rememberCoroutineScope()
+            var pushBusy by remember { mutableStateOf(false) }
+            TextButton(enabled = !pushBusy, onClick = {
+                pushScope.launch {
+                    pushBusy = true
+                    val reason = withContext(Dispatchers.IO) { runCatching { DeviceAuth.sendTestPush(context) }.getOrDefault("network_error") }
+                    pushBusy = false
+                    val msg = when (reason) {
+                        "sent" -> "Push enviado. Debería llegarte en unos segundos (puedes cerrar la app)."
+                        "fcm_not_configured" -> "Falta configurar Firebase (FCM_SERVICE_ACCOUNT) en el servidor: por eso no llegan avisos."
+                        "no_token" -> "Este teléfono no está registrado para notificaciones. Abre y acepta los permisos de notificación."
+                        "token_invalid" -> "El registro de notificaciones caducó. Reabre la app para volver a registrarte."
+                        "fcm_auth_failed" -> "La cuenta de servicio de Firebase del servidor no es válida."
+                        "fcm_error" -> "Firebase rechazó el envío. Revisa la cuenta de servicio."
+                        else -> "No se pudo enviar el push ($reason)."
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }) {
+                if (pushBusy) CircularProgressIndicator(Modifier.size(16.dp), color = Red, strokeWidth = 2.dp)
+                else Text("Probar push desde el servidor", color = Red, fontSize = 13.sp)
+            }
             Spacer(Modifier.height(18.dp))
             ConsentDownload()
             Spacer(Modifier.height(16.dp))

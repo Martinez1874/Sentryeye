@@ -883,6 +883,34 @@ async function sendPush(env: Env, target: { device_id: string; fcm_token: string
   return response.ok;
 }
 
+/** Sends a real push to this device on demand and reports exactly where the chain fails. */
+async function handlePushTest(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  if (!env.FCM_SERVICE_ACCOUNT) return json({ ok: false, reason: "fcm_not_configured" });
+  const row = await env.DB.prepare("SELECT fcm_token FROM sentry_push_tokens WHERE device_id = ?").bind(deviceId).first<{ fcm_token: string }>();
+  if (!row?.fcm_token) return json({ ok: false, reason: "no_token" });
+  const auth = await fcmAccessToken(env);
+  if (!auth) return json({ ok: false, reason: "fcm_auth_failed" });
+  const response = await fetch(`https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${auth.value}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      message: {
+        token: row.fcm_token,
+        data: { type: "event", event_id: `test:${Date.now()}`, kind: "LOCKED", title: "Push de prueba", description: "Si ves esto, las notificaciones funcionan.", time: String(Date.now()) },
+        android: { priority: "HIGH", ttl: "600s" },
+      },
+    }),
+  });
+  const text = await response.text();
+  if ((response.status === 404 || response.status === 400) && /UNREGISTERED|INVALID_ARGUMENT/.test(text)) {
+    await env.DB.prepare("DELETE FROM sentry_push_tokens WHERE device_id = ?").bind(deviceId).run();
+    return json({ ok: false, reason: "token_invalid" });
+  }
+  return json({ ok: response.ok, reason: response.ok ? "sent" : "fcm_error", http_status: response.status });
+}
+
 // ---------- Access log + internal panel (/panel) ----------
 
 const LOGGED_PATHS = new Set(["/v1/vehicle/summary", "/v1/tesla/status", "/v1/push/register", "/oauth/start", "/v1/me", "/v1/tesla/unlink"]);
@@ -1413,6 +1441,7 @@ async function handlePanel(env: Env): Promise<Response> {
 <div class="card"><div class="n">${linked}</div><div class="l">Con cuenta Tesla vinculada</div></div>
 <div class="card"><div class="n">${active24}</div><div class="l">Conectados en 24 h</div></div>
 <div class="card"><div class="n">${push}</div><div class="l">Notificaciones activas</div></div>
+<div class="card"><div class="n">${env.FCM_SERVICE_ACCOUNT ? '<span class="ok">Sí</span>' : '<span class="err">NO</span>'}</div><div class="l">Firebase (FCM) configurado</div></div>
 <div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
 <div class="card"><div class="n">${teslaTotal}</div><div class="l">Consultas a Tesla (30 días)</div></div>
 <div class="card"><div class="n">${usd(teslaTotal * TESLA_COST_PER_CALL)}</div><div class="l">Coste estimado Tesla (30 d, antes del descuento de 10 $)</div></div>
@@ -1575,6 +1604,9 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/events/ack") {
         return await handleAckEvents(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/push/test") {
+        return await handlePushTest(request, env);
       }
       if (url.pathname.startsWith("/v1/telemetry/")) {
         if (!isBridge(request, env)) return json({ error: "forbidden" }, 403);
