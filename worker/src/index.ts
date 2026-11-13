@@ -520,6 +520,24 @@ type LiveState = {
 };
 
 const LIVE_STATE_MAX_AGE_S = 3 * 3600;
+/** The bridge asks for jobs every 5 min: if it has been silent longer than this, the receiver is considered down. */
+const BRIDGE_SILENCE_S = 15 * 60;
+
+async function markBridgeAlive(env: Env): Promise<void> {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS sentry_bridge_status (id INTEGER PRIMARY KEY CHECK (id = 1), last_seen INTEGER NOT NULL)").run();
+  await env.DB.prepare(
+    "INSERT INTO sentry_bridge_status (id, last_seen) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen",
+  ).bind(Math.floor(Date.now() / 1000)).run();
+}
+
+async function bridgeAlive(env: Env): Promise<boolean> {
+  try {
+    const row = await env.DB.prepare("SELECT last_seen FROM sentry_bridge_status WHERE id = 1").first<{ last_seen: number }>();
+    return !!row && Math.floor(Date.now() / 1000) - row.last_seen < BRIDGE_SILENCE_S;
+  } catch {
+    return false;
+  }
+}
 
 function isBridge(request: Request, env: Env): boolean {
   if (!env.BRIDGE_SECRET || env.BRIDGE_SECRET.length < 24) return false;
@@ -533,6 +551,8 @@ async function liveSummary(env: Env, ownerId: string): Promise<Record<string, un
     `SELECT l.data, l.updated_at, l.vin FROM sentry_device_vins d JOIN sentry_live_state l ON l.vin = d.vin WHERE d.device_id = ?`,
   ).bind(ownerId).first<{ data: string; updated_at: number; vin: string }>();
   if (!row) return null;
+  // Receiver (Synology) down → fall back to asking Tesla, so the app never shows frozen data.
+  if (!(await bridgeAlive(env))) return null;
   const now = Math.floor(Date.now() / 1000);
   const state = JSON.parse(row.data) as LiveState;
   const snapshotRow = await env.DB.prepare("SELECT data_encrypted FROM sentry_vehicle_snapshots WHERE owner_id = ?")
@@ -562,6 +582,7 @@ async function handleRegisterPush(request: Request, env: Env): Promise<Response>
 
 /** Vehicles that still need their streaming configuration, with a fresh access token for the bridge. */
 async function handleTelemetryJobs(env: Env): Promise<Response> {
+  await markBridgeAlive(env);
   const now = Math.floor(Date.now() / 1000);
   const rows = await env.DB.prepare(
     `SELECT d.vin AS vin, MAX(d.device_id) AS device_id FROM sentry_device_vins d
@@ -915,6 +936,7 @@ async function handlePanel(env: Env): Promise<Response> {
 <div class="card"><div class="n">${active24}</div><div class="l">Conectados en 24 h</div></div>
 <div class="card"><div class="n">${push}</div><div class="l">Notificaciones activas</div></div>
 <div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
+<div class="card"><div class="n">${(await bridgeAlive(env)) ? '<span class="ok">Activo</span>' : '<span class="err">Sin señal</span>'}</div><div class="l">Receptor del Synology</div></div>
 </div>
 <h2>Tesla · clave de la app</h2>
 <div class="wrap" style="padding:14px 16px">

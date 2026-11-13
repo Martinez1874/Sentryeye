@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS sentry_bridge_status (id INTEGER PRIMARY KEY CHECK (id = 1), last_seen INTEGER NOT NULL);
