@@ -1312,7 +1312,7 @@ async function handlePanel(env: Env): Promise<Response> {
   const log = await panelLog(env, 200);
 
   const consents = await panelConsents(env);
-  const partner = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) })) as Record<string, any>;
+  const partner: any = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) }));
   const linked = devices.filter(d => d.linked_at).length;
   const teslaTotal = devices.reduce((sum, d) => sum + Number(d.tesla30 ?? 0), 0);
   const active24 = devices.filter(d => d.seen_at && now - d.seen_at < 86400).length;
