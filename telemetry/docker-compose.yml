@@ -49,12 +49,7 @@ services:
     restart: "no"
     volumes:
       - ./data:/config
-    command: >
-      sh -c "[ -f /config/proxy-tls-cert.pem ] && exit 0;
-             apk add --no-cache openssl >/dev/null &&
-             openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:secp384r1
-               -keyout /config/proxy-tls-key.pem -out /config/proxy-tls-cert.pem
-               -sha256 -days 3650 -subj /CN=tesla-proxy -addext subjectAltName=DNS:tesla-proxy"
+    command: ["sh", "-c", "[ -f /config/proxy-tls-cert.pem ] && exit 0; apk add --no-cache openssl >/dev/null && openssl ecparam -name prime256v1 -genkey -noout -out /config/proxy-tls-key.pem && openssl req -new -x509 -key /config/proxy-tls-key.pem -out /config/proxy-tls-cert.pem -days 3650 -subj /CN=tesla-proxy"]
 
   bridge:
     image: node:22-alpine
