@@ -113,7 +113,7 @@ object Notifier {
             .setColor(0xFFE82127.toInt())
             .setContentTitle(event.title)
             .setContentText(event.description)
-            .setSubText("CentryAlert")
+            .setSubText("SentryAlert")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(if (event.kind.category == EventCategory.SECURITY) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

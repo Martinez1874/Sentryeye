@@ -120,7 +120,7 @@ object Consent {
         }
         fun field(l: String, v: String) { ensure(26f); canvas.drawText(l, margin, y, label); y += 12f; line(v, value, 3f); y += 4f }
 
-        canvas.drawText("CentryAlert", margin, y, title); y += 20f
+        canvas.drawText("SentryAlert", margin, y, title); y += 20f
         line(s.pdfTitle, title); y += 6f
         line(s.pdfIntro, body); y += 10f
 
@@ -141,7 +141,7 @@ object Consent {
         y += 10f; line(s.pdfFooter, label)
 
         doc.finishPage(page)
-        val name = "CentryAlert-consentimiento-${rec.optString("consent_id").take(8)}.pdf"
+        val name = "SentryAlert-consentimiento-${rec.optString("consent_id").take(8)}.pdf"
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {

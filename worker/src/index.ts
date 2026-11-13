@@ -55,11 +55,11 @@ function html(title: string, message: string, status = 200): Response {
 function appReturnPage(result: "success" | "error", reason = ""): Response {
   const safeReason = reason.replace(/[^a-z0-9_]/gi, "").slice(0, 60);
   const target = `${APP_CALLBACK}?result=${result}${safeReason ? `&reason=${safeReason}` : ""}`;
-  const heading = result === "success" ? "CentryAlert conectado" : "No se pudo conectar Tesla";
+  const heading = result === "success" ? "SentryAlert conectado" : "No se pudo conectar Tesla";
   const message = result === "success"
-    ? "La autorización se ha guardado. Volviendo a CentryAlert…"
-    : `La autorización no se ha completado${safeReason ? ` (${safeReason})` : ""}. Vuelve a CentryAlert e inténtalo de nuevo.`;
-  return new Response(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${heading}</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:24px;background:#0b0c0e;color:#f2f2f2"><h1>${heading}</h1><p>${message}</p><a href="${target}" style="display:inline-block;padding:14px 20px;background:#e82127;color:white;border-radius:10px;text-decoration:none">Abrir CentryAlert</a><script>window.location.href="${target}";</script></body></html>`, {
+    ? "La autorización se ha guardado. Volviendo a SentryAlert…"
+    : `La autorización no se ha completado${safeReason ? ` (${safeReason})` : ""}. Vuelve a SentryAlert e inténtalo de nuevo.`;
+  return new Response(`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${heading}</title><body style="font:16px system-ui;max-width:640px;margin:12vh auto;padding:24px;background:#0b0c0e;color:#f2f2f2"><h1>${heading}</h1><p>${message}</p><a href="${target}" style="display:inline-block;padding:14px 20px;background:#e82127;color:white;border-radius:10px;text-decoration:none">Abrir SentryAlert</a><script>window.location.href="${target}";</script></body></html>`, {
     status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 }
@@ -821,9 +821,9 @@ async function sendPush(env: Env, target: { device_id: string; fcm_token: string
 const LOGGED_PATHS = new Set(["/v1/vehicle/summary", "/v1/tesla/status", "/v1/push/register", "/oauth/start", "/v1/me", "/v1/tesla/unlink"]);
 const ACCESS_LOG_RETENTION_S = 90 * 86400;
 
-/** "CentryAlert/0.4.0 (Android 14; Samsung SM-S918B)" → parts. */
+/** "SentryAlert/0.4.0 (Android 14; Samsung SM-S918B)" → parts (also accepts the old CentryAlert UA). */
 function parseAppAgent(ua: string): { app: string | null; os: string | null; model: string | null } {
-  const m = /CentryAlert\/([\w.-]+)\s*\(([^;)]*);?\s*([^)]*)\)/.exec(ua);
+  const m = /(?:Sentry|Centry)Alert\/([\w.-]+)\s*\(([^;)]*);?\s*([^)]*)\)/.exec(ua);
   if (m) return { app: m[1], os: m[2].trim() || null, model: m[3].trim() || null };
   const android = /Android ([\d.]+)/.exec(ua);
   return { app: null, os: android ? `Android ${android[1]}` : (ua ? ua.slice(0, 60) : null), model: null };
@@ -902,7 +902,7 @@ a,button{color:#fff}.btn{background:#26272b;border:0;border-radius:8px;padding:8
 
 function loginForm(message = ""): string {
   return `<form class="login" method="post" action="/panel/login">
-<div class="brand" style="text-align:center;margin-bottom:18px">Centry<b>Alert</b> · Panel</div>
+<div class="brand" style="text-align:center;margin-bottom:18px">Sentry<b>Alert</b> · Panel</div>
 ${message ? `<p class="err">${esc(message)}</p>` : ""}
 <label>Usuario<input name="user" autocomplete="username" required></label>
 <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
@@ -994,7 +994,7 @@ async function handlePanelRegisterPartner(request: Request, env: Env): Promise<R
     body: JSON.stringify({ domain }),
   });
   const text = (await res.text()).slice(0, 1500);
-  return panelPage("Registro en Tesla", `<header><div class="brand">Centry<b>Alert</b> · Registro en Tesla</div></header><main>
+  return panelPage("Registro en Tesla", `<header><div class="brand">Sentry<b>Alert</b> · Registro en Tesla</div></header><main>
 <h2>${res.ok ? '<span class="ok">Registrado correctamente</span>' : `<span class="err">Tesla ha respondido con error ${res.status}</span>`}</h2>
 <p>Dominio: <b>${esc(domain)}</b></p><div class="wrap" style="padding:12px"><pre class="mono" style="white-space:pre-wrap;margin:0">${esc(text)}</pre></div>
 <p><a class="btn" href="/panel">Volver al panel</a></p></main>`, res.ok ? 200 : 502);
@@ -1096,7 +1096,7 @@ async function handleConsentCertificate(env: Env, consentId: string): Promise<Re
   const textOk = (await sha256Hex(String(c.legal_text))) === c.text_sha256;
   const recordOk = recomputed === c.record_sha256;
   const lines = [
-    "CENTRYALERT — CERTIFICADO DE CONSENTIMIENTO (RGPD / LOPDGDD)",
+    "SENTRYALERT — CERTIFICADO DE CONSENTIMIENTO (RGPD / LOPDGDD)",
     "============================================================",
     "",
     `Identificador de aceptación : ${c.consent_id}`,
@@ -1161,7 +1161,7 @@ async function handlePanelDelete(request: Request, env: Env, url: URL): Promise<
   const deviceId = String(form?.get("device") ?? "");
   if (!/^[0-9a-f-]{36}$/.test(deviceId)) return new Response(null, { status: 303, headers: { location: "/panel" } });
   if (form?.get("confirm") !== "1") {
-    return panelPage("Confirmar borrado", `<header><div class="brand">Centry<b>Alert</b> · Confirmar borrado</div></header><main>
+    return panelPage("Confirmar borrado", `<header><div class="brand">Sentry<b>Alert</b> · Confirmar borrado</div></header><main>
 <h2>¿Borrar el dispositivo <span class="mono">${esc(deviceId.slice(0, 8))}</span>?</h2>
 <p>Se borrarán su autorización de Tesla, sus datos, su token de notificaciones y su historial de conexiones. <b>No se puede deshacer.</b>
 Si ese móvil vuelve a abrir la app, tendrá que vincular la cuenta Tesla de nuevo.</p>
@@ -1217,7 +1217,7 @@ async function handlePanel(env: Env): Promise<Response> {
 <td><a class="btn" href="/panel/export/consentimiento.txt?id=${esc(c.consent_id)}" title="Descargar este consentimiento">⬇</a></td>
 </tr>`).join("");
 
-  return panelPage("CentryAlert · Panel", `<header><div class="brand">Centry<b>Alert</b> · Panel interno</div>
+  return panelPage("SentryAlert · Panel", `<header><div class="brand">Sentry<b>Alert</b> · Panel interno</div>
 <div><span class="muted">${fmt(now)} (hora de Madrid)</span> &nbsp; <a class="btn" href="/panel">Actualizar</a> <a class="btn" href="/panel/logout">Salir</a></div></header>
 <main>
 <div class="cards">
@@ -1335,7 +1335,7 @@ export default {
         if (url.pathname === "/panel/logout") {
           return new Response(null, { status: 303, headers: { location: "/panel", "set-cookie": "ca_panel=; Path=/panel; Max-Age=0; HttpOnly; Secure; SameSite=Strict" } });
         }
-        if (!(await panelSession(request, env))) return panelPage("CentryAlert · Panel", loginForm());
+        if (!(await panelSession(request, env))) return panelPage("SentryAlert · Panel", loginForm());
         if (request.method === "POST" && url.pathname === "/panel/register-partner") return await handlePanelRegisterPartner(request, env);
         if (request.method === "POST" && (url.pathname === "/panel/delete-device" || url.pathname === "/panel/delete-log")) return await handlePanelDelete(request, env, url);
         if (url.pathname === "/panel/export/usuarios.csv") return await handlePanelExport(env, "usuarios");
@@ -1345,7 +1345,7 @@ export default {
         return await handlePanel(env);
       }
       if (request.method === "GET" && url.pathname === "/health") {
-        return json({ ok: true, service: "CentryAlert API" });
+        return json({ ok: true, service: "SentryAlert API" });
       }
       if (request.method === "GET" && url.pathname === PUBLIC_KEY_PATH) {
         if (!env.TESLA_PUBLIC_KEY_PEM) return new Response("Not found", { status: 404 });

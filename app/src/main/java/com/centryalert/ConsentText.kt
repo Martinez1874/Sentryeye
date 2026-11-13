@@ -33,7 +33,7 @@ data class ConsentStrings(
 
 fun strings(lang: String): ConsentStrings = when (lang) {
     "es" -> ConsentStrings(
-        checkbox = "He leído y acepto la política de privacidad de CentryAlert.",
+        checkbox = "He leído y acepto la política de privacidad de SentryAlert.",
         link = "Consulta la política completa de privacidad y protección de datos",
         dialogTitle = "Política de privacidad y protección de datos",
         scrollHint = "Desliza hasta el final para poder aceptar",
@@ -47,7 +47,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         pdfNone = "Aún no has aceptado la política de privacidad.",
         pdfError = "No se pudo generar el PDF.",
         pdfTitle = "Certificado de consentimiento (RGPD / LOPDGDD)",
-        pdfIntro = "Este documento acredita que has aceptado de forma expresa la política de privacidad de CentryAlert. Conserva una copia para tus registros.",
+        pdfIntro = "Este documento acredita que has aceptado de forma expresa la política de privacidad de SentryAlert. Conserva una copia para tus registros.",
         fId = "Identificador de aceptación",
         fAction = "Acción",
         fActionValue = "Aceptación expresa mediante el botón «He leído y acepto»",
@@ -58,10 +58,10 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "Huella SHA-256 del texto",
         fHashRecord = "Huella SHA-256 del registro",
         pdfTextHeader = "Texto aceptado",
-        pdfFooter = "CentryAlert · Documento generado en tu dispositivo.",
+        pdfFooter = "SentryAlert · Documento generado en tu dispositivo.",
     )
     "ca" -> ConsentStrings(
-        checkbox = "He llegit i accepto la política de privadesa de CentryAlert.",
+        checkbox = "He llegit i accepto la política de privadesa de SentryAlert.",
         link = "Consulta la política completa de privadesa i protecció de dades",
         dialogTitle = "Política de privadesa i protecció de dades",
         scrollHint = "Llisca fins al final per poder acceptar",
@@ -75,7 +75,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         pdfNone = "Encara no has acceptat la política de privadesa.",
         pdfError = "No s'ha pogut generar el PDF.",
         pdfTitle = "Certificat de consentiment (RGPD / LOPDGDD)",
-        pdfIntro = "Aquest document acredita que has acceptat de manera expressa la política de privadesa de CentryAlert. Conserva'n una còpia per als teus registres.",
+        pdfIntro = "Aquest document acredita que has acceptat de manera expressa la política de privadesa de SentryAlert. Conserva'n una còpia per als teus registres.",
         fId = "Identificador d'acceptació",
         fAction = "Acció",
         fActionValue = "Acceptació expressa amb el botó «He llegit i accepto»",
@@ -86,10 +86,10 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "Empremta SHA-256 del text",
         fHashRecord = "Empremta SHA-256 del registre",
         pdfTextHeader = "Text acceptat",
-        pdfFooter = "CentryAlert · Document generat al teu dispositiu.",
+        pdfFooter = "SentryAlert · Document generat al teu dispositiu.",
     )
     else -> ConsentStrings(
-        checkbox = "I have read and accept the CentryAlert privacy policy.",
+        checkbox = "I have read and accept the SentryAlert privacy policy.",
         link = "Read the full privacy and data protection policy",
         dialogTitle = "Privacy and data protection policy",
         scrollHint = "Scroll to the end to be able to accept",
@@ -103,7 +103,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         pdfNone = "You have not accepted the privacy policy yet.",
         pdfError = "The PDF could not be generated.",
         pdfTitle = "Consent certificate (GDPR)",
-        pdfIntro = "This document certifies that you expressly accepted the CentryAlert privacy policy. Keep a copy for your records.",
+        pdfIntro = "This document certifies that you expressly accepted the SentryAlert privacy policy. Keep a copy for your records.",
         fId = "Acceptance identifier",
         fAction = "Action",
         fActionValue = "Express acceptance via the \"I have read and accept\" button",
@@ -114,7 +114,7 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "SHA-256 fingerprint of the text",
         fHashRecord = "SHA-256 fingerprint of the record",
         pdfTextHeader = "Accepted text",
-        pdfFooter = "CentryAlert · Document generated on your device.",
+        pdfFooter = "SentryAlert · Document generated on your device.",
     )
 }
 
@@ -126,18 +126,18 @@ fun legalText(lang: String): String = when (lang) {
 }
 
 private val ES_LEGAL = """
-POLÍTICA DE PRIVACIDAD Y PROTECCIÓN DE DATOS DE CENTRYALERT
+POLÍTICA DE PRIVACIDAD Y PROTECCIÓN DE DATOS DE SENTRYALERT
 Versión ${Consent.LEGAL_VERSION} · ${Consent.LEGAL_DATE}
 
-Esta política explica qué datos trata CentryAlert, con qué finalidad y qué derechos tienes. Al pulsar «He leído y acepto» das tu consentimiento expreso e informado al tratamiento aquí descrito.
+Esta política explica qué datos trata SentryAlert, con qué finalidad y qué derechos tienes. Al pulsar «He leído y acepto» das tu consentimiento expreso e informado al tratamiento aquí descrito.
 
 1. RESPONSABLE DEL TRATAMIENTO
-El responsable es el titular de la aplicación CentryAlert. Contacto: [correo de contacto del responsable].
+El responsable es el titular de la aplicación SentryAlert. Contacto: [correo de contacto del responsable].
 
 2. QUÉ DATOS TRATAMOS
 a) Identificadores de cuenta y de dispositivo: un identificador interno que asocia tu teléfono con tu autorización, sin recoger tu nombre.
 b) Datos técnicos de conexión: cada vez que la app se comunica con el servidor se registran datos técnicos necesarios para prestar y proteger el servicio, incluidos la dirección IP desde la que te conectas, una ubicación aproximada (país y ciudad) derivada de esa IP, el sistema operativo, el modelo del teléfono, la versión de la app y la fecha y hora.
-c) Datos del vehículo Tesla: con la autorización que concedes en la web oficial de Tesla, la app consulta mediante la Fleet API oficial el estado del vehículo (nombre y VIN, estado de conexión, nivel de batería y autonomía, bloqueo, Modo Centinela, temperaturas interior y exterior y presión de los neumáticos). CentryAlert NO solicita el permiso de ubicación del vehículo ni muestra su posición en un mapa.
+c) Datos del vehículo Tesla: con la autorización que concedes en la web oficial de Tesla, la app consulta mediante la Fleet API oficial el estado del vehículo (nombre y VIN, estado de conexión, nivel de batería y autonomía, bloqueo, Modo Centinela, temperaturas interior y exterior y presión de los neumáticos). SentryAlert NO solicita el permiso de ubicación del vehículo ni muestra su posición en un mapa.
 d) Evidencia de consentimiento: para acreditar el cumplimiento legal se guarda un registro de tu aceptación (identificador único, fecha y hora, versión del texto, idioma, dispositivo, datos técnicos de conexión y una huella criptográfica).
 
 3. FINALIDAD
@@ -159,24 +159,24 @@ Conservamos los datos del vehículo mientras tu cuenta esté vinculada; los regi
 Puedes ejercer en cualquier momento tus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad, así como retirar tu consentimiento, sin que ello afecte a la licitud del tratamiento previo. Para retirar el consentimiento, desvincula tu cuenta desde Ajustes o revoca el acceso en auth.tesla.com/user/revoke/consent. También puedes descargar desde Ajustes el certificado de lo que aceptaste. Si consideras que no se respetan tus derechos, puedes reclamar ante la Agencia Española de Protección de Datos (www.aepd.es).
 
 9. SEGURIDAD
-Los datos viajan cifrados y el token de acceso se guarda cifrado en tu teléfono. CentryAlert no sustituye a la app oficial de Tesla ni a un sistema de alarma; los avisos pueden retrasarse o no llegar.
+Los datos viajan cifrados y el token de acceso se guarda cifrado en tu teléfono. SentryAlert no sustituye a la app oficial de Tesla ni a un sistema de alarma; los avisos pueden retrasarse o no llegar.
 
 Al pulsar «He leído y acepto» confirmas que has leído esta política en su totalidad y aceptas el tratamiento de tus datos tal y como aquí se describe.
 """.trim()
 
 private val CA_LEGAL = """
-POLÍTICA DE PRIVADESA I PROTECCIÓ DE DADES DE CENTRYALERT
+POLÍTICA DE PRIVADESA I PROTECCIÓ DE DADES DE SENTRYALERT
 Versió ${Consent.LEGAL_VERSION} · ${Consent.LEGAL_DATE}
 
-Aquesta política explica quines dades tracta CentryAlert, amb quina finalitat i quins drets tens. En prémer «He llegit i accepto» dones el teu consentiment exprés i informat al tractament que s'hi descriu.
+Aquesta política explica quines dades tracta SentryAlert, amb quina finalitat i quins drets tens. En prémer «He llegit i accepto» dones el teu consentiment exprés i informat al tractament que s'hi descriu.
 
 1. RESPONSABLE DEL TRACTAMENT
-El responsable és el titular de l'aplicació CentryAlert. Contacte: [correu de contacte del responsable].
+El responsable és el titular de l'aplicació SentryAlert. Contacte: [correu de contacte del responsable].
 
 2. QUINES DADES TRACTEM
 a) Identificadors de compte i de dispositiu: un identificador intern que associa el teu telèfon amb la teva autorització, sense recollir el teu nom.
 b) Dades tècniques de connexió: cada cop que l'app es comunica amb el servidor es registren dades tècniques necessàries per prestar i protegir el servei, incloses l'adreça IP des de la qual et connectes, una ubicació aproximada (país i ciutat) derivada d'aquesta IP, el sistema operatiu, el model del telèfon, la versió de l'app i la data i hora.
-c) Dades del vehicle Tesla: amb l'autorització que concedeixes al web oficial de Tesla, l'app consulta mitjançant la Fleet API oficial l'estat del vehicle (nom i VIN, estat de connexió, nivell de bateria i autonomia, bloqueig, Mode Sentinella, temperatures interior i exterior i pressió dels pneumàtics). CentryAlert NO sol·licita el permís d'ubicació del vehicle ni mostra la seva posició en un mapa.
+c) Dades del vehicle Tesla: amb l'autorització que concedeixes al web oficial de Tesla, l'app consulta mitjançant la Fleet API oficial l'estat del vehicle (nom i VIN, estat de connexió, nivell de bateria i autonomia, bloqueig, Mode Sentinella, temperatures interior i exterior i pressió dels pneumàtics). SentryAlert NO sol·licita el permís d'ubicació del vehicle ni mostra la seva posició en un mapa.
 d) Evidència de consentiment: per acreditar el compliment legal es desa un registre de la teva acceptació (identificador únic, data i hora, versió del text, idioma, dispositiu, dades tècniques de connexió i una empremta criptogràfica).
 
 3. FINALITAT
@@ -198,24 +198,24 @@ Conservem les dades del vehicle mentre el teu compte estigui vinculat; els regis
 Pots exercir en qualsevol moment els drets d'accés, rectificació, supressió, oposició, limitació i portabilitat, i retirar el teu consentiment, sense que això afecti la licitud del tractament previ. Per retirar el consentiment, desvincula el compte des d'Ajustaments o revoca l'accés a auth.tesla.com/user/revoke/consent. També pots descarregar des d'Ajustaments el certificat del que vas acceptar. Si consideres que no es respecten els teus drets, pots reclamar davant l'Agència Espanyola de Protecció de Dades (www.aepd.es).
 
 9. SEGURETAT
-Les dades viatgen xifrades i el token d'accés es desa xifrat al teu telèfon. CentryAlert no substitueix l'app oficial de Tesla ni un sistema d'alarma; els avisos es poden retardar o no arribar.
+Les dades viatgen xifrades i el token d'accés es desa xifrat al teu telèfon. SentryAlert no substitueix l'app oficial de Tesla ni un sistema d'alarma; els avisos es poden retardar o no arribar.
 
 En prémer «He llegit i accepto» confirmes que has llegit aquesta política en la seva totalitat i acceptes el tractament de les teves dades tal com aquí es descriu.
 """.trim()
 
 private val EN_LEGAL = """
-CENTRYALERT PRIVACY AND DATA PROTECTION POLICY
+SENTRYALERT PRIVACY AND DATA PROTECTION POLICY
 Version ${Consent.LEGAL_VERSION} · ${Consent.LEGAL_DATE}
 
-This policy explains what data CentryAlert processes, for what purpose and what rights you have. By tapping "I have read and accept" you give your express, informed consent to the processing described here.
+This policy explains what data SentryAlert processes, for what purpose and what rights you have. By tapping "I have read and accept" you give your express, informed consent to the processing described here.
 
 1. DATA CONTROLLER
-The controller is the owner of the CentryAlert application. Contact: [controller contact email].
+The controller is the owner of the SentryAlert application. Contact: [controller contact email].
 
 2. WHAT DATA WE PROCESS
 a) Account and device identifiers: an internal identifier linking your phone to your authorization, without collecting your name.
 b) Technical connection data: every time the app talks to the server, technical data needed to provide and secure the service is recorded, including the IP address you connect from, an approximate location (country and city) derived from that IP, the operating system, phone model, app version and the date and time.
-c) Tesla vehicle data: with the authorization you grant on Tesla's official website, the app queries the official Fleet API for the vehicle's state (name and VIN, connection state, battery level and range, lock status, Sentry Mode, inside and outside temperatures and tyre pressures). CentryAlert does NOT request the vehicle's location permission and does not show its position on a map.
+c) Tesla vehicle data: with the authorization you grant on Tesla's official website, the app queries the official Fleet API for the vehicle's state (name and VIN, connection state, battery level and range, lock status, Sentry Mode, inside and outside temperatures and tyre pressures). SentryAlert does NOT request the vehicle's location permission and does not show its position on a map.
 d) Consent evidence: to demonstrate legal compliance, a record of your acceptance is stored (unique identifier, date and time, text version, language, device, technical connection data and a cryptographic fingerprint).
 
 3. PURPOSE
@@ -237,7 +237,7 @@ We keep vehicle data while your account is linked; technical connection logs for
 You may exercise at any time your rights of access, rectification, erasure, objection, restriction and portability, and withdraw your consent, without affecting the lawfulness of prior processing. To withdraw consent, unlink your account from Settings or revoke access at auth.tesla.com/user/revoke/consent. You can also download the certificate of what you accepted from Settings. If you believe your rights are not respected, you may lodge a complaint with your data protection authority (in Spain, the AEPD, www.aepd.es).
 
 9. SECURITY
-Data travels encrypted and the access token is stored encrypted on your phone. CentryAlert does not replace Tesla's official app or an alarm system; alerts may be delayed or fail to arrive.
+Data travels encrypted and the access token is stored encrypted on your phone. SentryAlert does not replace Tesla's official app or an alarm system; alerts may be delayed or fail to arrive.
 
 By tapping "I have read and accept" you confirm that you have read this policy in full and accept the processing of your data as described here.
 """.trim()

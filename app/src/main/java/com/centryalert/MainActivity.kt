@@ -312,7 +312,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 @Composable
 private fun Brand(size: Int, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text("Centry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+        Text("Sentry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
         Text("Alert", color = Red, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
     }
 }
@@ -1054,13 +1054,13 @@ private fun InfoDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Entendido", color = Red) } },
-        title = { Text("Cómo funciona CentryAlert") },
+        title = { Text("Cómo funciona SentryAlert") },
         text = {
             Text(
                 "1. Pulsa «Vincular cuenta Tesla» e inicia sesión en la web oficial de Tesla.\n" +
                     "2. Autoriza el acceso a los datos del vehículo (y a la ubicación si quieres avisos de movimiento).\n" +
                     "3. Al volver, la app se conecta sola y empieza a vigilar el estado del coche.\n\n" +
-                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada hora en segundo plano y al abrir la app, " +
+                    "SentryAlert consulta tu Tesla mediante la Fleet API oficial cada hora en segundo plano y al abrir la app, " +
                     "sin despertar el coche cuando está dormido. Los avisos no son instantáneos y no sustituyen a la app oficial ni a un sistema de alarma.\n\n" +
                     "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
             )
