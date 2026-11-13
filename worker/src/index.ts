@@ -264,11 +264,15 @@ async function accessTokenFor(env: Env, ownerId: string): Promise<string> {
   return merged.access_token;
 }
 
-async function fleet(env: Env, token: string, path: string, init: RequestInit = {}): Promise<any> {
+/** Counter of Tesla requests made on behalf of one device (Tesla bills every response below 500). */
+type Usage = { n: number };
+
+async function fleet(env: Env, token: string, path: string, init: RequestInit = {}, usage?: Usage): Promise<any> {
   const response = await fetch(`${env.TESLA_AUDIENCE}${path}`, {
     ...init,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers || {}) },
   });
+  if (usage && response.status < 500) usage.n++;
   const text = await response.text();
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text.slice(0, 300) }; }
@@ -386,6 +390,25 @@ function isIdle(s: Summary): boolean {
 async function handleSummary(request: Request, env: Env): Promise<Response> {
   const ownerId = await authenticateDevice(request, env);
   if (!ownerId) return json({ error: "device_auth_required" }, 401);
+  const usage: Usage = { n: 0 };
+  try {
+    return await summaryFor(request, env, ownerId, usage);
+  } finally {
+    if (usage.n > 0) await recordTeslaUsage(env, ownerId, usage.n).catch(e => console.log("usage_failed", String(e)));
+  }
+}
+
+const USAGE_TABLE_SQL = "CREATE TABLE IF NOT EXISTS sentry_tesla_usage (device_id TEXT NOT NULL, day TEXT NOT NULL, calls INTEGER NOT NULL, PRIMARY KEY (device_id, day))";
+
+async function recordTeslaUsage(env: Env, deviceId: string, calls: number): Promise<void> {
+  await env.DB.prepare(USAGE_TABLE_SQL).run();
+  await env.DB.prepare(
+    `INSERT INTO sentry_tesla_usage (device_id, day, calls) VALUES (?, ?, ?)
+     ON CONFLICT(device_id, day) DO UPDATE SET calls = calls + excluded.calls`,
+  ).bind(deviceId, new Date().toISOString().slice(0, 10), calls).run();
+}
+
+async function summaryFor(request: Request, env: Env, ownerId: string, usage: Usage): Promise<Response> {
   const force = new URL(request.url).searchParams.get("force") === "1";
 
   // With Fleet Telemetry streaming, answer from the live state: no billable Tesla request.
@@ -394,7 +417,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
 
   const token = await accessTokenFor(env, ownerId);
 
-  const list = await fleet(env, token, "/api/1/vehicles");
+  const list = await fleet(env, token, "/api/1/vehicles", {}, usage);
   const vehicles: any[] = Array.isArray(list?.response) ? list.response : [];
   if (!vehicles.length) return json({ error: "no_vehicles" }, 404);
   const vehicle = vehicles[0];
@@ -407,7 +430,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
        ON CONFLICT(device_id) DO UPDATE SET vin = excluded.vin, updated_at = excluded.updated_at`,
     ).bind(ownerId, vehicle.vin, now).run();
   }
-  await recordFleetStatus(env, token, vehicle.vin, now).catch(e => console.log("fleet_status_failed", String(e)));
+  await recordFleetStatus(env, token, vehicle.vin, now, usage).catch(e => console.log("fleet_status_failed", String(e)));
   const snapshotRow = await env.DB.prepare(
     "SELECT data_encrypted, live_fetched_at FROM sentry_vehicle_snapshots WHERE owner_id = ?",
   ).bind(ownerId).first<{ data_encrypted: string; live_fetched_at: number }>();
@@ -420,7 +443,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   if (vehicle.state !== "online") {
     // Asleep/offline: never wake the car. Try Tesla's cache, otherwise our last snapshot.
     try {
-      const cached = await fleet(env, token, `/api/1/vehicles/${id}/vehicle_data_cached`);
+      const cached = await fleet(env, token, `/api/1/vehicles/${id}/vehicle_data_cached`, {}, usage);
       const summary = summarize(vehicle, cached?.response, false);
       await storeSnapshot(env, ownerId, summary, snapshotRow?.live_fetched_at ?? 0);
       return json({ ...summary, vehicle_count: vehicles.length });
@@ -436,7 +459,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   }
 
   try {
-    const data = await fleet(env, token, `/api/1/vehicles/${id}/vehicle_data?endpoints=${encodeURIComponent(VEHICLE_DATA_ENDPOINTS)}`);
+    const data = await fleet(env, token, `/api/1/vehicles/${id}/vehicle_data?endpoints=${encodeURIComponent(VEHICLE_DATA_ENDPOINTS)}`, {}, usage);
     const summary = summarize(vehicle, data?.response, true);
     await storeSnapshot(env, ownerId, summary, now);
     return json({ ...summary, vehicle_count: vehicles.length });
@@ -449,13 +472,13 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
 }
 
 /** Once a day, asks Tesla whether the vehicle can stream Fleet Telemetry (doesn't wake the car). */
-async function recordFleetStatus(env: Env, token: string, vin: string, now: number): Promise<void> {
+async function recordFleetStatus(env: Env, token: string, vin: string, now: number, usage?: Usage): Promise<void> {
   if (!vin) return;
   const last = await env.DB.prepare("SELECT checked_at FROM sentry_fleet_status WHERE vin = ?").bind(vin).first<{ checked_at: number }>();
   if (last && now - last.checked_at < 86_400) return;
   let data: unknown;
   try {
-    data = await fleet(env, token, "/api/1/vehicles/fleet_status", { method: "POST", body: JSON.stringify({ vins: [vin] }) });
+    data = await fleet(env, token, "/api/1/vehicles/fleet_status", { method: "POST", body: JSON.stringify({ vins: [vin] }) }, usage);
   } catch (error) {
     data = { error: error instanceof TeslaError ? error.code : String(error), detail: error instanceof TeslaError ? error.detail : null };
   }
@@ -785,7 +808,7 @@ a,button{color:#fff}.btn{background:#26272b;border:0;border-radius:8px;padding:8
 .login input{width:100%;padding:11px 12px;margin:6px 0 14px;border-radius:8px;border:1px solid #2a2b2e;background:#0b0c0e;color:#fff;font:inherit}
 .login button{width:100%;background:#e82127;border:0;border-radius:10px;padding:12px;font:inherit;font-weight:600;color:#fff;cursor:pointer}
 .del{background:transparent;border:1px solid #5a1d20;color:#ff6b6f;padding:4px 10px;font-size:12px}.del:hover{background:#3a1215}form{margin:0}
-.muted{color:#9a9ca2}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.num{text-align:right}.muted{color:#9a9ca2}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 </style><body>${body}</body></html>`, { status, headers: { ...PANEL_HEADERS, ...extra } });
 }
 
@@ -890,18 +913,23 @@ async function handlePanelRegisterPartner(request: Request, env: Env): Promise<R
 }
 
 async function panelDevices(env: Env, now: number): Promise<Record<string, any>[]> {
+  await env.DB.prepare(USAGE_TABLE_SQL).run();
+  const day30 = new Date((now - 30 * 86400) * 1000).toISOString().slice(0, 10);
   return (await env.DB.prepare(
     `SELECT d.device_id, d.created_at, d.revoked_at, c.updated_at AS linked_at, v.vin, p.updated_at AS push_at,
             t.status AS telemetry, l.ip, l.country, l.city, l.os, l.model, l.app_version, l.created_at AS seen_at,
-            (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits24
+            (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits24,
+            (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits7,
+            (SELECT COUNT(*) FROM sentry_access_log a WHERE a.device_id = d.device_id AND a.created_at > ?) AS hits30,
+            (SELECT COALESCE(SUM(u.calls), 0) FROM sentry_tesla_usage u WHERE u.device_id = d.device_id AND u.day >= ?) AS tesla30
        FROM sentry_devices d
        LEFT JOIN sentry_tesla_credentials c ON c.owner_id = d.device_id
        LEFT JOIN sentry_device_vins v ON v.device_id = d.device_id
        LEFT JOIN sentry_push_tokens p ON p.device_id = d.device_id
        LEFT JOIN sentry_telemetry_vehicles t ON t.vin = v.vin
        LEFT JOIN sentry_access_log l ON l.id = (SELECT MAX(id) FROM sentry_access_log x WHERE x.device_id = d.device_id)
-      ORDER BY COALESCE(l.created_at, c.updated_at, d.created_at) DESC LIMIT 500`,
-  ).bind(now - 86400).all<Record<string, any>>()).results ?? [];
+      ORDER BY tesla30 DESC, COALESCE(l.created_at, c.updated_at, d.created_at) DESC LIMIT 500`,
+  ).bind(now - 86400, now - 7 * 86400, now - 30 * 86400, day30).all<Record<string, any>>()).results ?? [];
 }
 
 async function panelLog(env: Env, limit: number): Promise<Record<string, any>[]> {
@@ -916,15 +944,20 @@ function csv(rows: (string | number | null | undefined)[][]): string {
   return "\uFEFF" + rows.map(r => r.map(cell).join(";")).join("\r\n") + "\r\n";
 }
 
+/** Tesla Fleet API "Data" price: 500 requests per $1. */
+const TESLA_COST_PER_CALL = 1 / 500;
+const usd = (n: number) => `${n.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+
 async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones"): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   let body: string;
   if (kind === "usuarios") {
     const devices = await panelDevices(env, now);
     body = csv([
-      ["Dispositivo", "Alta", "Cuenta Tesla vinculada", "Coche (VIN)", "Notificaciones", "Tiempo real", "Última conexión", "IP", "Ciudad", "País", "Sistema", "Modelo", "App", "Conexiones 24 h"],
+      ["Dispositivo", "Alta", "Cuenta Tesla vinculada", "Coche (VIN)", "Notificaciones", "Tiempo real", "Última conexión", "IP", "Ciudad", "País", "Sistema", "Modelo", "App", "Peticiones 24 h", "Peticiones 7 d", "Peticiones 30 d", "Consultas a Tesla 30 d", "Coste estimado 30 d ($)"],
       ...devices.map(d => [d.device_id, fmt(d.created_at), d.linked_at ? fmt(d.linked_at) : "No", d.vin ? `…${String(d.vin).slice(-6)}` : "",
-        d.push_at ? "Sí" : "No", d.telemetry ?? "", fmt(d.seen_at), d.ip, d.city, d.country, d.os, d.model, d.app_version, d.hits24]),
+        d.push_at ? "Sí" : "No", d.telemetry ?? "", fmt(d.seen_at), d.ip, d.city, d.country, d.os, d.model, d.app_version, d.hits24, d.hits7, d.hits30,
+        d.tesla30, (Number(d.tesla30) * TESLA_COST_PER_CALL).toFixed(3).replace(".", ",")]),
     ]);
   } else {
     const log = await panelLog(env, 50_000);
@@ -954,6 +987,8 @@ async function deleteDevice(env: Env, deviceId: string): Promise<void> {
     "DELETE FROM sentry_access_log WHERE device_id = ?",
     "DELETE FROM sentry_devices WHERE device_id = ?",
   ]) await env.DB.prepare(sql).bind(deviceId).run();
+  await env.DB.prepare(USAGE_TABLE_SQL).run();
+  await env.DB.prepare("DELETE FROM sentry_tesla_usage WHERE device_id = ?").bind(deviceId).run();
 }
 
 async function handlePanelDelete(request: Request, env: Env, url: URL): Promise<Response> {
@@ -984,6 +1019,7 @@ async function handlePanel(env: Env): Promise<Response> {
 
   const partner = await partnerCheck(env, partnerDomain(env)).catch(e => ({ domain: partnerDomain(env), error: String(e) })) as Record<string, any>;
   const linked = devices.filter(d => d.linked_at).length;
+  const teslaTotal = devices.reduce((sum, d) => sum + Number(d.tesla30 ?? 0), 0);
   const active24 = devices.filter(d => d.seen_at && now - d.seen_at < 86400).length;
   const push = devices.filter(d => d.push_at).length;
   const realtime = devices.filter(d => d.telemetry === "configured").length;
@@ -998,7 +1034,9 @@ async function handlePanel(env: Env): Promise<Response> {
 <td class="mono">${vin(d.vin)}</td><td>${yes(d.push_at, "Activas")}</td>
 <td>${d.telemetry === "configured" ? '<span class="ok">Activo</span>' : d.telemetry === "error" ? '<span class="err">Rechazado</span>' : '<span class="no">—</span>'}</td>
 <td>${fmt(d.seen_at)}</td><td class="mono">${esc(d.ip ?? "—")}</td><td>${place(d)}</td>
-<td>${esc(d.os ?? "—")}</td><td>${esc(d.model ?? "—")}</td><td>${esc(d.app_version ?? "—")}</td><td>${esc(d.hits24 ?? 0)}</td>
+<td>${esc(d.os ?? "—")}</td><td>${esc(d.model ?? "—")}</td><td>${esc(d.app_version ?? "—")}</td>
+<td class="num">${esc(d.hits24 ?? 0)}</td><td class="num">${esc(d.hits7 ?? 0)}</td><td class="num">${esc(d.hits30 ?? 0)}</td>
+<td class="num"><b>${esc(d.tesla30 ?? 0)}</b></td><td class="num ${Number(d.tesla30) * TESLA_COST_PER_CALL >= 1 ? "warn" : ""}">${usd(Number(d.tesla30 ?? 0) * TESLA_COST_PER_CALL)}</td>
 <td><form method="post" action="/panel/delete-device"><input type="hidden" name="device" value="${esc(d.device_id)}"><button class="btn del" title="Borrar este dispositivo">Borrar</button></form></td>
 </tr>`).join("");
   const logRows = log.map(r => `<tr><td>${fmt(r.created_at)}</td><td class="mono">${short(r.device_id)}</td><td class="mono">${esc(r.ip ?? "—")}</td>
@@ -1014,6 +1052,8 @@ async function handlePanel(env: Env): Promise<Response> {
 <div class="card"><div class="n">${active24}</div><div class="l">Conectados en 24 h</div></div>
 <div class="card"><div class="n">${push}</div><div class="l">Notificaciones activas</div></div>
 <div class="card"><div class="n">${realtime}</div><div class="l">Coches en tiempo real</div></div>
+<div class="card"><div class="n">${teslaTotal}</div><div class="l">Consultas a Tesla (30 días)</div></div>
+<div class="card"><div class="n">${usd(teslaTotal * TESLA_COST_PER_CALL)}</div><div class="l">Coste estimado Tesla (30 d, antes del descuento de 10 $)</div></div>
 <div class="card"><div class="n">${(await bridgeAlive(env)) ? '<span class="ok">Activo</span>' : '<span class="err">Sin señal</span>'}</div><div class="l">Receptor del Synology</div></div>
 </div>
 <h2>Tesla · clave de la app</h2>
@@ -1030,10 +1070,11 @@ ${partner.match === true ? ' · <span class="ok">Coinciden ✔</span>' : partner
 </div>
 <h2 style="display:flex;justify-content:space-between;align-items:center">Usuarios y dispositivos <a class="btn" href="/panel/export/usuarios.csv">⬇ Descargar CSV</a></h2>
 <div class="wrap"><table><tr><th>Dispositivo</th><th>Alta</th><th>Cuenta Tesla</th><th>Coche</th><th>Notificaciones</th><th>Tiempo real</th>
-<th>Última conexión</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Conex. 24 h</th><th></th></tr>${deviceRows || '<tr><td colspan="14" class="muted">Sin dispositivos.</td></tr>'}</table></div>
+<th>Última conexión</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Petic. 24 h</th><th>Petic. 7 d</th><th>Petic. 30 d</th><th>Consultas Tesla 30 d</th><th>Coste est. 30 d</th><th></th></tr>${deviceRows || '<tr><td colspan="18" class="muted">Sin dispositivos.</td></tr>'}</table></div>
 <h2 id="conexiones" style="display:flex;justify-content:space-between;align-items:center">Últimas 200 conexiones <a class="btn" href="/panel/export/conexiones.csv">⬇ Descargar CSV (90 días)</a></h2>
 <div class="wrap"><table><tr><th>Fecha y hora</th><th>Dispositivo</th><th>IP</th><th>Ubicación (IP)</th><th>Sistema</th><th>Modelo</th><th>App</th><th>Petición</th><th></th></tr>${logRows || '<tr><td colspan="9" class="muted">Aún no hay conexiones registradas.</td></tr>'}</table></div>
-<p class="muted">Las conexiones se guardan 90 días. La ubicación es aproximada (según la IP).</p>
+<p class="muted">Las conexiones se guardan 90 días. La ubicación es aproximada (según la IP). «Peticiones» = veces que la app ha hablado con el servidor.
+«Consultas Tesla» = peticiones de pago a la Fleet API (se registran desde la versión 0.4.7; coste estimado a 1 $ cada 500, el precio de «Data»). Con la telemetría activa no hay consultas.</p>
 </main>`);
 }
 
