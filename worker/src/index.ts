@@ -1226,7 +1226,7 @@ async function handleConsentCertificate(env: Env, consentId: string): Promise<Re
   const h2 = (t: string) => items.push({ text: t, size: 13, bold: true, gapAfter: 5 });
   const field = (l: string, v: string) => { items.push({ text: l, size: 9, bold: false, gapAfter: 1 }); items.push({ text: v, size: 11, bold: false, gapAfter: 5 }); };
   const body = (t: string) => { for (const p of t.split("\n")) { if (p === "") items.push({ text: "", size: 10, bold: false, gapAfter: 3 }); else items.push({ text: p, size: 10, bold: p.length < 60 && p === p.toUpperCase(), gapAfter: 3 }); } };
-  const rule = () => items.push({ text: "────────────────────────────────────────────", size: 8, bold: false, gapAfter: 8 });
+  const rule = () => items.push({ text: "\u2014".repeat(46), size: 8, bold: false, gapAfter: 8 });
 
   h1("SentryAlert");
   h1("Certificado de consentimiento (RGPD / LOPDGDD)");
