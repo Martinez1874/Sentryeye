@@ -20,6 +20,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,7 +73,7 @@ data class Palette(
 
 private val DarkPalette = Palette(
     bg = Color(0xFF070708), panel = Color(0xFF16171A), chip = Color(0xFF26272B), text = Color.White,
-    muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF0E0F11), dark = true,
+    muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF18191B), dark = true,
 )
 private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
@@ -94,6 +96,16 @@ private fun carImage(paint: String) = when (paint) {
 }
 
 private val Tabs = listOf("Inicio", "Alertas", "Historial", "Ajustes")
+
+/** Accent used for the selected tab: the colour of the car (kept visible on the dark bar). */
+private fun paintAccent(paint: String) = when (paint) {
+    "white" -> Color(0xFFF2F2F2)
+    "gray" -> Color(0xFFA4A7AC)
+    "black" -> Color(0xFFC9CCD1)
+    "blue" -> Color(0xFF3D7BFF)
+    "silver" -> Color(0xFFD3D6DA)
+    else -> Red
+}
 
 class MainActivity : ComponentActivity() {
     private var oauthResult by mutableStateOf<Uri?>(null)
@@ -140,12 +152,13 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var needsRelink by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("Inicio") }
+    val pager = rememberPagerState { Tabs.size }
+    fun goTo(name: String) { scope.launch { pager.animateScrollToPage(Tabs.indexOf(name).coerceAtLeast(0)) } }
     var paint by remember { mutableStateOf(store.paint) }
     var theme by remember { mutableStateOf(store.theme) }
     var model by remember { mutableStateOf(store.model) }
     var lowBattery by remember { mutableIntStateOf(store.lowBattery) }
-    var alertToggles by remember { mutableStateOf(EventCategory.entries.associateWith { store.alertEnabled(it) }) }
+    var alertToggles by remember { mutableStateOf(EventKind.entries.associateWith { store.alertEnabled(it) }) }
     var showInfo by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -201,7 +214,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
             SyncWorker.cancel(context)
             store.linked = false
             store.clearVehicleData()
-            linked = false; summary = null; events = emptyList(); lastSync = 0; error = null; tab = "Inicio"
+            linked = false; summary = null; events = emptyList(); lastSync = 0; error = null; goTo("Inicio")
         }
     }
 
@@ -211,8 +224,9 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         if (uri.getQueryParameter("result") == "success") {
             store.linked = true
             linked = true
-            tab = "Inicio"
+            goTo("Inicio")
             SyncWorker.schedule(context)
+            Push.register(context)
             askNotificationPermission()
             Toast.makeText(context, "Cuenta Tesla vinculada. Conectando con tu vehículo…", Toast.LENGTH_SHORT).show()
             refresh(force = true)
@@ -222,10 +236,19 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
         onOAuthHandled()
     }
-    LaunchedEffect(requestedTab) { requestedTab?.let { if (it in Tabs) tab = it; onTabHandled() } }
+    LaunchedEffect(requestedTab) { requestedTab?.let { if (it in Tabs) goTo(it); onTabHandled() } }
     LaunchedEffect(Unit) {
-        if (linked) { SyncWorker.schedule(context); refresh(force = false) }
-        while (true) { delay(30_000); now = System.currentTimeMillis() }
+        if (linked) { SyncWorker.schedule(context); Push.register(context); refresh(force = false) }
+        while (true) {
+            delay(15_000)
+            now = System.currentTimeMillis()
+            // Real-time pushes update the store in the background: reflect them on screen.
+            if (linked && !refreshing) {
+                store.snapshot?.let { if (it != summary) summary = it }
+                store.events.let { if (it != events) events = it }
+                if (store.lastSync != lastSync) lastSync = store.lastSync
+            }
+        }
     }
 
     val pal = when (theme) { "light" -> LightPalette; "auto" -> if (isSystemInDarkTheme()) DarkPalette else LightPalette; else -> DarkPalette }
@@ -236,8 +259,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                     WelcomeScreen(linking = linking, onLink = ::startLink, onInfo = { showInfo = true })
                 } else {
                     Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                        Box(Modifier.weight(1f)) {
-                            when (tab) {
+                        HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1, key = { Tabs[it] }) { page ->
+                            when (Tabs[page]) {
                                 "Inicio" -> HomeScreen(
                                     summary, model, paint, lastSync, now, error, needsRelink, refreshing, lowBattery,
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
@@ -250,12 +273,12 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                     paint = paint, onPaint = { paint = it; store.paint = it },
                                     theme = theme, onTheme = { theme = it; store.theme = it },
                                     connected = !needsRelink, onRelink = ::startLink, onUnlink = ::unlink,
-                                    toggles = alertToggles, onToggle = { c, v -> store.setAlertEnabled(c, v); alertToggles = alertToggles + (c to v); if (v) askNotificationPermission() },
+                                    toggles = alertToggles, onToggle = { k, v -> store.setAlertEnabled(k, v); alertToggles = alertToggles + (k to v); if (v) askNotificationPermission() },
                                     lowBattery = lowBattery, onLowBattery = { lowBattery = it; store.lowBattery = it },
                                 )
                             }
                         }
-                        BottomNav(tab) { tab = it }
+                        BottomNav(Tabs[pager.currentPage], paintAccent(paint)) { goTo(it) }
                     }
                 }
                 if (showInfo) InfoDialog { showInfo = false }
@@ -323,19 +346,22 @@ private fun BatteryGlyph(level: Int?, color: Color, modifier: Modifier = Modifie
 }
 
 @Composable
+private fun AppIcon(res: Int, tint: Color, size: Dp, description: String? = null) {
+    Icon(painterResource(res), description, tint = tint, modifier = Modifier.size(size))
+}
+
+@Composable
 private fun EventIcon(kind: EventKind, size: Dp = 26.dp) {
     when (kind) {
         EventKind.LOW_BATTERY -> BatteryGlyph(15, Yellow, Modifier.size(width = size, height = size * 0.55f))
+        EventKind.LOCKED -> AppIcon(R.drawable.ic_lock, Blue, size)
+        EventKind.UNLOCKED -> AppIcon(R.drawable.ic_lock_open, Yellow, size)
+        EventKind.ALARM, EventKind.MOTION -> AppIcon(R.drawable.ic_car_front, Red, size)
         else -> {
             val (icon, tint) = when (kind) {
-                EventKind.CHARGE_STARTED, EventKind.CHARGE_COMPLETE, EventKind.CHARGE_STOPPED -> Icons.Filled.Bolt to Green
-                EventKind.CLIMATE_ON, EventKind.CLIMATE_OFF -> Icons.Filled.AcUnit to Color(0xFF56CCF2)
-                EventKind.LOCKED -> Icons.Filled.Lock to Blue
-                EventKind.UNLOCKED -> Icons.Filled.LockOpen to Yellow
                 EventKind.SENTRY_ON -> Icons.Filled.Visibility to Red
                 EventKind.SENTRY_OFF -> Icons.Filled.VisibilityOff to Color(0xFF9A9CA2)
-                EventKind.LOCATION -> Icons.Filled.LocationOn to Color(0xFFB0B3B8)
-                else -> Icons.Filled.DirectionsCar to Red
+                else -> Icons.Filled.Notifications to Color(0xFFB0B3B8)
             }
             Icon(icon, null, tint = tint, modifier = Modifier.size(size))
         }
@@ -343,26 +369,30 @@ private fun EventIcon(kind: EventKind, size: Dp = 26.dp) {
 }
 
 @Composable
-private fun BottomNav(selected: String, onSelect: (String) -> Unit) {
+private fun BottomNav(selected: String, accent: Color, onSelect: (String) -> Unit) {
     val pal = LocalPal.current
     Column(Modifier.fillMaxWidth().background(pal.nav)) {
         HorizontalDivider(color = pal.divider, thickness = 0.5.dp)
         Row(Modifier.fillMaxWidth().height(62.dp)) {
             Tabs.forEach { name ->
                 val active = name == selected
-                val icon = when (name) {
-                    "Inicio" -> if (active) Icons.Filled.Home else Icons.Outlined.Home
-                    "Alertas" -> if (active) Icons.Filled.Notifications else Icons.Outlined.Notifications
-                    "Historial" -> if (active) Icons.Filled.EventNote else Icons.Outlined.EventNote
-                    else -> if (active) Icons.Filled.Settings else Icons.Outlined.Settings
-                }
+                val tint = if (active) accent else pal.muted
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clickable { onSelect(name) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(icon, name, tint = if (active) Red else pal.muted, modifier = Modifier.size(24.dp))
+                    when (name) {
+                        "Alertas" -> AppIcon(R.drawable.ic_nav_alert, tint, 24.dp, name)
+                        else -> Icon(
+                            when (name) {
+                                "Inicio" -> if (active) Icons.Filled.Home else Icons.Outlined.Home
+                                "Historial" -> if (active) Icons.Filled.EventNote else Icons.Outlined.EventNote
+                                else -> if (active) Icons.Filled.Settings else Icons.Outlined.Settings
+                            }, name, tint = tint, modifier = Modifier.size(24.dp)
+                        )
+                    }
                     Spacer(Modifier.height(3.dp))
-                    Text(name, color = if (active) Red else pal.muted, fontSize = 11.sp)
+                    Text(name, color = tint, fontSize = 11.sp)
                 }
             }
         }
@@ -469,65 +499,125 @@ private fun HomeScreen(
                     if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
                 }
             }
+            // Coche pequeño + estado + batería
             item {
-                Panel(padding = 16.dp) {
-                    Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    val (status, color) = when {
-                        s == null && refreshing -> "Conectando…" to pal.muted
-                        s == null -> "Sin datos todavía" to pal.muted
-                        s.state == "online" -> "Conectado" to Green
-                        s.state == "asleep" -> "En reposo" to Yellow
-                        s.state == "offline" -> "Sin conexión" to Red
-                        else -> s.state to pal.muted
+                Panel(padding = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(carImage(paint)), model, Modifier.size(width = 120.dp, height = 61.dp), contentScale = ContentScale.Fit)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val (status, color) = when {
+                                s == null && refreshing -> "Conectando…" to pal.muted
+                                s == null -> "Sin datos todavía" to pal.muted
+                                s.state == "online" -> "Conectado" to Green
+                                s.state == "asleep" -> "En reposo" to Yellow
+                                s.state == "offline" -> "Sin conexión" to Red
+                                else -> s.state to pal.muted
+                            }
+                            val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp * 1000 else null } ?: lastSync
+                            Text(
+                                status + (if (s?.telemetry == true) " · Tiempo real" else "") +
+                                    if (s != null && ref > 0 && s.telemetry != true) " · ${relative(ref, now)}" else "",
+                                color = color, fontSize = 13.sp, maxLines = 1,
+                            )
+                        }
                     }
-                    Row {
-                        Text(status, color = color, fontSize = 14.sp)
-                        val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp * 1000 else null } ?: lastSync
-                        if (s != null && ref > 0) Text(" · ${relative(ref, now)}", color = pal.muted, fontSize = 14.sp)
-                    }
-                    Image(
-                        painterResource(carImage(paint)), model,
-                        Modifier.fillMaxWidth().aspectRatio(1.97f).padding(vertical = 6.dp), contentScale = ContentScale.Fit,
-                    )
+                    Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 7.dp).size(width = 26.dp, height = 14.dp))
+                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 6.dp).size(width = 24.dp, height = 13.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                             Text("de autonomía", color = pal.muted, fontSize = 12.sp)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                     val level = (s?.batteryLevel ?: 0) / 100f
                     val barColor = if ((s?.batteryLevel ?: 100) < lowBattery) Yellow else Green
-                    Box(Modifier.fillMaxWidth(0.58f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
-                        Box(Modifier.fillMaxWidth(level).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(barColor))
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(pal.chip)) {
+                        Box(Modifier.fillMaxWidth(level).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(barColor))
                     }
                 }
             }
+            // Estado
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val (cTitle, cSub) = chargeText(s)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.Bolt, null, tint = Green, modifier = Modifier.size(26.dp)) }, cTitle, cSub)
+                    Tile(Modifier.weight(1f), { AppIcon(R.drawable.ic_bolt, if (s?.isCharging == true) Green else pal.muted, 26.dp) }, cTitle, cSub)
                     val lockTitle = when (s?.locked) { true -> "Bloqueado"; false -> "Desbloqueado"; null -> "--" }
                     val lockSub = when (s?.doorsOpen) { true -> "Puertas abiertas"; false -> "Puertas cerradas"; null -> "Sin datos" }
                     Tile(Modifier.weight(1f), {
-                        Icon(if (s?.locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, null,
-                            tint = if (s?.locked == false) Yellow else pal.text, modifier = Modifier.size(24.dp))
+                        if (s?.locked == false) AppIcon(R.drawable.ic_lock_open, pal.text, 26.dp)
+                        else AppIcon(R.drawable.ic_lock, pal.muted, 26.dp)
                     }, lockTitle, lockSub)
                 }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Tile(Modifier.weight(1f), { Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp)) },
-                        s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", "Interior")
+                    TemperatureTile(Modifier.weight(1f), s?.insideTemp, s?.outsideTemp)
                     val issue = issueOf(s, lowBattery)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.DirectionsCar, null, tint = if (issue == null) pal.text else Yellow, modifier = Modifier.size(24.dp)) },
+                    Tile(Modifier.weight(1f), { AppIcon(R.drawable.ic_car_front, if (issue == null) pal.text else Yellow, 28.dp) },
                         if (s == null) "--" else if (issue == null) "Ok" else "Atención", issue ?: if (s == null) "Sin datos" else "Sin alertas")
                 }
             }
+            item { TyreCard(s) }
             item { Spacer(Modifier.height(6.dp)) }
+        }
+    }
+}
+
+private fun formatTemp(v: Double?) = v?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C"
+
+@Composable
+private fun TemperatureTile(modifier: Modifier, inside: Double?, outside: Double?) {
+    val pal = LocalPal.current
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
+        Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                Text(formatTemp(inside), color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text("Interior", color = pal.muted, fontSize = 12.sp)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                Text(formatTemp(outside), color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text("Exterior", color = pal.muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TyreCard(s: VehicleSummary?) {
+    val pal = LocalPal.current
+    fun value(v: Double?) = v?.let { String.format(ES_LOCALE, "%.1f bar", it) } ?: "--"
+    @Composable
+    fun Tyre(label: String, v: Double?, key: String, alignEnd: Boolean) {
+        val warn = s?.tpmsWarning?.contains(key) == true
+        Column(horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+            Text(value(v), color = if (warn) Yellow else pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = pal.muted, fontSize = 12.sp)
+        }
+    }
+    Panel {
+        Text("Presión de neumáticos", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Tyre("Delantera izq.", s?.tpmsFl, "fl", false)
+                Tyre("Trasera izq.", s?.tpmsRl, "rl", false)
+            }
+            AppIcon(R.drawable.ic_car_front, pal.muted.copy(alpha = .5f), 56.dp)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Tyre("Delantera dcha.", s?.tpmsFr, "fr", true)
+                Tyre("Trasera dcha.", s?.tpmsRr, "rr", true)
+            }
+        }
+        if (s != null && s.tpmsFl == null && s.tpmsFr == null) {
+            Spacer(Modifier.height(8.dp))
+            Text("Tesla aún no ha enviado presiones. Aparecen tras conducir unos minutos.", color = pal.muted, fontSize = 12.sp)
         }
     }
 }
@@ -702,7 +792,7 @@ private fun toCsv(events: List<VehicleEvent>): String {
 private fun SettingsScreen(
     model: String, onModel: (String, Boolean) -> Unit, paint: String, onPaint: (String) -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
-    toggles: Map<EventCategory, Boolean>, onToggle: (EventCategory, Boolean) -> Unit,
+    toggles: Map<EventKind, Boolean>, onToggle: (EventKind, Boolean) -> Unit,
     lowBattery: Int, onLowBattery: (Int) -> Unit,
 ) {
     val pal = LocalPal.current
@@ -766,7 +856,7 @@ private fun SettingsScreen(
             Text("Cuenta Tesla", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
             Panel(Modifier.clickable { accountDialog = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.ElectricCar, null, tint = Red, modifier = Modifier.size(34.dp))
+                    AppIcon(R.drawable.ic_car_front, if (connected) Green else Red, 36.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if (connected) "Conectada" else "Requiere autorización", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -776,12 +866,26 @@ private fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Text("Alertas", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
-            Panel(padding = 6.dp) {
-                AlertToggle({ Icon(Icons.Filled.Notifications, null, tint = pal.text, modifier = Modifier.size(20.dp)) }, "Seguridad", toggles[EventCategory.SECURITY] != false) { onToggle(EventCategory.SECURITY, it) }
-                AlertToggle({ Icon(Icons.Filled.Bolt, null, tint = pal.text, modifier = Modifier.size(20.dp)) }, "Carga", toggles[EventCategory.CHARGING] != false) { onToggle(EventCategory.CHARGING, it) }
-                AlertToggle({ BatteryGlyph(60, pal.text, Modifier.size(width = 20.dp, height = 11.dp)) }, "Batería baja ($lowBattery %)", toggles[EventCategory.BATTERY] != false,
-                    onLabel = { batteryDialog = true }) { onToggle(EventCategory.BATTERY, it) }
+            Text("Alertas", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 4.dp))
+            EventCategory.entries.forEach { category ->
+                Text(category.label, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+                Panel(padding = 6.dp) {
+                    EventKind.entries.filter { it.category == category }.forEach { kind ->
+                        val label = if (kind == EventKind.LOW_BATTERY) "Batería baja ($lowBattery %)" else kind.label
+                        AlertToggle(
+                            icon = { EventIcon(kind, 20.dp) },
+                            label = label,
+                            subtitle = when {
+                                !kind.available -> "Llegará con la telemetría en tiempo real"
+                                kind == EventKind.LOW_BATTERY -> "Toca el texto para cambiar el umbral"
+                                else -> null
+                            },
+                            checked = toggles[kind] == true,
+                            enabled = kind.available,
+                            onLabel = if (kind == EventKind.LOW_BATTERY) ({ batteryDialog = true }) else null,
+                        ) { onToggle(kind, it) }
+                    }
+                }
             }
             TextButton(onClick = {
                 Notifier.show(context, VehicleEvent(System.currentTimeMillis(), EventKind.LOCKED, "Notificación de prueba", "Así verás las alertas de tu Tesla.", System.currentTimeMillis()))
@@ -832,14 +936,20 @@ private fun ThemeOption(label: String, selected: Boolean, brush: Brush, onClick:
 }
 
 @Composable
-private fun AlertToggle(icon: @Composable () -> Unit, label: String, checked: Boolean, onLabel: (() -> Unit)? = null, onChange: (Boolean) -> Unit) {
+private fun AlertToggle(
+    icon: @Composable () -> Unit, label: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true,
+    onLabel: (() -> Unit)? = null, onChange: (Boolean) -> Unit,
+) {
     val pal = LocalPal.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) { icon() }
         Spacer(Modifier.width(10.dp))
-        Text(label, color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f).then(if (onLabel != null) Modifier.clickable(onClick = onLabel) else Modifier))
+        Column(Modifier.weight(1f).then(if (onLabel != null) Modifier.clickable(onClick = onLabel) else Modifier).padding(vertical = 6.dp)) {
+            Text(label, color = if (enabled) pal.text else pal.muted, fontSize = 15.sp)
+            if (subtitle != null) Text(subtitle, color = pal.muted, fontSize = 11.sp)
+        }
         Switch(
-            checked, onChange,
+            checked, onChange, enabled = enabled,
             colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Red, checkedBorderColor = Red, uncheckedTrackColor = pal.chip),
         )
     }
@@ -858,7 +968,7 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                 "1. Pulsa «Vincular cuenta Tesla» e inicia sesión en la web oficial de Tesla.\n" +
                     "2. Autoriza el acceso a los datos del vehículo (y a la ubicación si quieres avisos de movimiento).\n" +
                     "3. Al volver, la app se conecta sola y empieza a vigilar el estado del coche.\n\n" +
-                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada 15 minutos aproximadamente (el mínimo que permite Android en segundo plano), " +
+                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada hora en segundo plano y al abrir la app, " +
                     "sin despertar el coche cuando está dormido. Los avisos no son instantáneos y no sustituyen a la app oficial ni a un sistema de alarma.\n\n" +
                     "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
             )

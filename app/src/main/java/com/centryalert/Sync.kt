@@ -42,7 +42,7 @@ object VehicleSync {
             val events = EventDetector.detect(previous, current, store.lowBattery, now)
             if (events.isNotEmpty()) {
                 store.events = events + store.events
-                events.filter { store.alertEnabled(it.kind.category) }.forEach { Notifier.show(context, it) }
+                events.filter { store.alertEnabled(it.kind) }.forEach { Notifier.show(context, it) }
             }
             store.snapshot = current
             store.lastSync = now
@@ -65,12 +65,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     companion object {
         private const val NAME = "centryalert-sync"
 
-        /** Android's minimum periodic interval is 15 minutes; it is not real-time. */
+        /**
+         * Backup polling once an hour: every Fleet API data request is billed by Tesla,
+         * so real-time alerts will come from Fleet Telemetry instead.
+         */
         fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(60, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
         fun cancel(context: Context) = WorkManager.getInstance(context).cancelUniqueWork(NAME)

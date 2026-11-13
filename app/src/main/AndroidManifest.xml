@@ -21,5 +21,10 @@
                 <data android:scheme="sentryalert" android:host="oauth" android:path="/callback"/>
             </intent-filter>
         </activity>
+        <service android:name=".CentryMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
     </application>
 </manifest>

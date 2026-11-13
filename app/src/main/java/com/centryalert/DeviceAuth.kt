@@ -128,6 +128,22 @@ object DeviceAuth {
         }
     }
 
+    /** Sends the Firebase Cloud Messaging token so the server can push real-time alerts. */
+    fun registerPushToken(context: Context, fcmToken: String) {
+        val token = readToken(context) ?: return
+        val connection = request("$API/v1/push/register", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            connection.outputStream.use { it.write(JSONObject().put("token", fcmToken).toString().toByteArray()) }
+            val code = connection.responseCode
+            if (code !in 200..299) throw ApiException("http_$code", code)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun unlinkTesla(context: Context) {
         val token = readToken(context) ?: return
         val connection = request("$API/v1/tesla/unlink", "POST", token).apply {

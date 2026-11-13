@@ -9,15 +9,19 @@ export interface Env {
   TESLA_PUBLIC_KEY_PEM?: string;
   /** Secret used only by the owner to call /admin/* endpoints. */
   ADMIN_TOKEN?: string;
+  /** Shared secret between this Worker and the telemetry bridge running on the owner's server. */
+  BRIDGE_SECRET?: string;
+  /** Firebase service-account JSON (secret) used to send push notifications through FCM HTTP v1. */
+  FCM_SERVICE_ACCOUNT?: string;
 }
 
 const TESLA_AUTHORIZE = "https://auth.tesla.com/oauth2/v3/authorize";
 const TESLA_TOKEN = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token";
 const APP_CALLBACK = "sentryalert://oauth/callback";
-// vehicle_location is needed for "Cambio de ubicación". The owner can untick it on Tesla's consent screen.
-const SCOPES = "openid offline_access vehicle_device_data vehicle_location";
+// Location is not used by the app, so it is not requested.
+const SCOPES = "openid offline_access vehicle_device_data";
 const PUBLIC_KEY_PATH = "/.well-known/appspecific/com.tesla.3p.public-key.pem";
-const VEHICLE_DATA_ENDPOINTS = "charge_state;climate_state;drive_state;location_data;vehicle_state;vehicle_config";
+const VEHICLE_DATA_ENDPOINTS = "charge_state;climate_state;drive_state;vehicle_state;vehicle_config";
 // While the car is parked and idle we avoid live calls for this long so it can fall asleep.
 const IDLE_LIVE_INTERVAL_S = 25 * 60;
 const MILES_TO_KM = 1.609344;
@@ -304,6 +308,12 @@ type Summary = {
   latitude: number | null;
   longitude: number | null;
   odometer_km: number | null;
+  /** Tyre pressures in bar (front-left, front-right, rear-left, rear-right). */
+  tpms_fl: number | null;
+  tpms_fr: number | null;
+  tpms_rl: number | null;
+  tpms_rr: number | null;
+  tpms_warning: string[];
 };
 
 function modelFromVin(vin: string, carType?: string): string {
@@ -354,6 +364,11 @@ function summarize(vehicle: any, data: any, live: boolean): Summary {
     latitude: num(ds.latitude) ?? num(ds.active_route_latitude),
     longitude: num(ds.longitude) ?? num(ds.active_route_longitude),
     odometer_km: odo === null ? null : Math.round(odo * MILES_TO_KM),
+    tpms_fl: num(vs.tpms_pressure_fl),
+    tpms_fr: num(vs.tpms_pressure_fr),
+    tpms_rl: num(vs.tpms_pressure_rl),
+    tpms_rr: num(vs.tpms_pressure_rr),
+    tpms_warning: ["fl", "fr", "rl", "rr"].filter(w => vs[`tpms_soft_warning_${w}`] === true || vs[`tpms_hard_warning_${w}`] === true),
   };
 }
 
@@ -367,6 +382,11 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   const ownerId = await authenticateDevice(request, env);
   if (!ownerId) return json({ error: "device_auth_required" }, 401);
   const force = new URL(request.url).searchParams.get("force") === "1";
+
+  // With Fleet Telemetry streaming, answer from the live state: no billable Tesla request.
+  const live = await liveSummary(env, ownerId);
+  if (live && !force) return json(live);
+
   const token = await accessTokenFor(env, ownerId);
 
   const list = await fleet(env, token, "/api/1/vehicles");
@@ -376,6 +396,13 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   const id = vehicle.vin || vehicle.id_s;
 
   const now = Math.floor(Date.now() / 1000);
+  if (vehicle.vin) {
+    await env.DB.prepare(
+      `INSERT INTO sentry_device_vins (device_id, vin, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET vin = excluded.vin, updated_at = excluded.updated_at`,
+    ).bind(ownerId, vehicle.vin, now).run();
+  }
+  await recordFleetStatus(env, token, vehicle.vin, now).catch(e => console.log("fleet_status_failed", String(e)));
   const snapshotRow = await env.DB.prepare(
     "SELECT data_encrypted, live_fetched_at FROM sentry_vehicle_snapshots WHERE owner_id = ?",
   ).bind(ownerId).first<{ data_encrypted: string; live_fetched_at: number }>();
@@ -416,6 +443,23 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
   }
 }
 
+/** Once a day, asks Tesla whether the vehicle can stream Fleet Telemetry (doesn't wake the car). */
+async function recordFleetStatus(env: Env, token: string, vin: string, now: number): Promise<void> {
+  if (!vin) return;
+  const last = await env.DB.prepare("SELECT checked_at FROM sentry_fleet_status WHERE vin = ?").bind(vin).first<{ checked_at: number }>();
+  if (last && now - last.checked_at < 86_400) return;
+  let data: unknown;
+  try {
+    data = await fleet(env, token, "/api/1/vehicles/fleet_status", { method: "POST", body: JSON.stringify({ vins: [vin] }) });
+  } catch (error) {
+    data = { error: error instanceof TeslaError ? error.code : String(error), detail: error instanceof TeslaError ? error.detail : null };
+  }
+  await env.DB.prepare(
+    `INSERT INTO sentry_fleet_status (vin, data, checked_at) VALUES (?, ?, ?)
+     ON CONFLICT(vin) DO UPDATE SET data = excluded.data, checked_at = excluded.checked_at`,
+  ).bind(vin, JSON.stringify(data).slice(0, 4000), now).run();
+}
+
 async function storeSnapshot(env: Env, ownerId: string, summary: Summary, liveFetchedAt: number): Promise<void> {
   const encrypted = await encryptJson(env, ownerId, summary);
   await env.DB.prepare(
@@ -448,7 +492,191 @@ async function handleUnlink(request: Request, env: Env): Promise<Response> {
   if (!ownerId) return json({ error: "device_auth_required" }, 401);
   await env.DB.prepare("DELETE FROM sentry_tesla_credentials WHERE owner_id = ?").bind(ownerId).run();
   await env.DB.prepare("DELETE FROM sentry_vehicle_snapshots WHERE owner_id = ?").bind(ownerId).run();
+  await env.DB.prepare("DELETE FROM sentry_device_vins WHERE device_id = ?").bind(ownerId).run();
+  await env.DB.prepare("DELETE FROM sentry_push_tokens WHERE device_id = ?").bind(ownerId).run();
   return json({ linked: false });
+}
+
+// ---------- Fleet Telemetry (real time) ----------
+
+type LiveState = {
+  online?: boolean;
+  locked?: boolean;
+  sentry_mode?: boolean;
+  sentry_state?: string;
+  battery_level?: number;
+  inside_temp?: number;
+  outside_temp?: number;
+  tpms_fl?: number;
+  tpms_fr?: number;
+  tpms_rl?: number;
+  tpms_rr?: number;
+  updated_at?: number;
+};
+
+const LIVE_STATE_MAX_AGE_S = 3 * 3600;
+
+function isBridge(request: Request, env: Env): boolean {
+  if (!env.BRIDGE_SECRET || env.BRIDGE_SECRET.length < 24) return false;
+  const match = /^Bearer (.+)$/.exec(request.headers.get("authorization") || "");
+  return !!match && timingSafeEqual(match[1], env.BRIDGE_SECRET);
+}
+
+/** Summary built from the last snapshot plus streamed values, or null if telemetry is not active. */
+async function liveSummary(env: Env, ownerId: string): Promise<Record<string, unknown> | null> {
+  const row = await env.DB.prepare(
+    `SELECT l.data, l.updated_at, l.vin FROM sentry_device_vins d JOIN sentry_live_state l ON l.vin = d.vin WHERE d.device_id = ?`,
+  ).bind(ownerId).first<{ data: string; updated_at: number; vin: string }>();
+  if (!row) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const state = JSON.parse(row.data) as LiveState;
+  const snapshotRow = await env.DB.prepare("SELECT data_encrypted FROM sentry_vehicle_snapshots WHERE owner_id = ?")
+    .bind(ownerId).first<{ data_encrypted: string }>();
+  const base = snapshotRow ? await decryptJson<Summary>(env, ownerId, snapshotRow.data_encrypted).catch(() => null) : null;
+  // Telemetry only counts as active if something arrived recently or the car reported its connection state.
+  if (!base || base.vin !== row.vin || (now - row.updated_at > LIVE_STATE_MAX_AGE_S && state.online === undefined)) return null;
+  const merged: Record<string, unknown> = { ...base, live: false, telemetry: true, data_timestamp: state.updated_at ?? row.updated_at };
+  if (state.online !== undefined) merged.state = state.online ? "online" : "asleep";
+  for (const key of ["locked", "sentry_mode", "battery_level", "inside_temp", "outside_temp", "tpms_fl", "tpms_fr", "tpms_rl", "tpms_rr"] as const) {
+    if (state[key] !== undefined) merged[key] = state[key];
+  }
+  return merged;
+}
+
+async function handleRegisterPush(request: Request, env: Env): Promise<Response> {
+  const ownerId = await authenticateDevice(request, env);
+  if (!ownerId) return json({ error: "device_auth_required" }, 401);
+  const body = await request.json().catch(() => ({})) as { token?: unknown };
+  if (typeof body.token !== "string" || body.token.length < 20 || body.token.length > 4096) return json({ error: "invalid_token" }, 400);
+  await env.DB.prepare(
+    `INSERT INTO sentry_push_tokens (device_id, fcm_token, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(device_id) DO UPDATE SET fcm_token = excluded.fcm_token, updated_at = excluded.updated_at`,
+  ).bind(ownerId, body.token, Math.floor(Date.now() / 1000)).run();
+  return json({ ok: true });
+}
+
+/** Vehicles that still need their streaming configuration, with a fresh access token for the bridge. */
+async function handleTelemetryJobs(env: Env): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  const rows = await env.DB.prepare(
+    `SELECT d.vin AS vin, MAX(d.device_id) AS device_id FROM sentry_device_vins d
+       JOIN sentry_tesla_credentials c ON c.owner_id = d.device_id
+       LEFT JOIN sentry_telemetry_vehicles t ON t.vin = d.vin
+     WHERE t.vin IS NULL OR (t.status = 'error' AND t.updated_at < ?) OR (t.status = 'configured' AND t.updated_at < ?)
+     GROUP BY d.vin LIMIT 10`,
+  ).bind(now - 6 * 3600, now - 30 * 86400).all<{ vin: string; device_id: string }>();
+  const jobs = [];
+  for (const row of rows.results ?? []) {
+    try {
+      jobs.push({ vin: row.vin, access_token: await accessTokenFor(env, row.device_id), audience: env.TESLA_AUDIENCE });
+    } catch (error) {
+      await setTelemetryStatus(env, row.vin, "error", { stage: "token", error: error instanceof TeslaError ? error.code : String(error) });
+    }
+  }
+  return json({ jobs });
+}
+
+async function setTelemetryStatus(env: Env, vin: string, status: string, detail: unknown): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO sentry_telemetry_vehicles (vin, status, detail, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(vin) DO UPDATE SET status = excluded.status, detail = excluded.detail, updated_at = excluded.updated_at`,
+  ).bind(vin, status, JSON.stringify(detail).slice(0, 4000), Math.floor(Date.now() / 1000)).run();
+}
+
+async function handleTelemetryJobResult(request: Request, env: Env): Promise<Response> {
+  const body = await request.json().catch(() => ({})) as { vin?: unknown; ok?: unknown; detail?: unknown };
+  if (typeof body.vin !== "string") return json({ error: "invalid" }, 400);
+  await setTelemetryStatus(env, body.vin, body.ok === true ? "configured" : "error", body.detail ?? null);
+  return json({ ok: true });
+}
+
+type BridgeEvent = { kind: string; title: string; description: string; time: number };
+
+async function handleTelemetryIngest(request: Request, env: Env): Promise<Response> {
+  const body = await request.json().catch(() => ({})) as { vin?: unknown; state?: LiveState; events?: BridgeEvent[] };
+  if (typeof body.vin !== "string" || !/^[A-HJ-NPR-Z0-9]{17}$/.test(body.vin)) return json({ error: "invalid_vin" }, 400);
+  const vin = body.vin;
+  const now = Math.floor(Date.now() / 1000);
+  const state = body.state && typeof body.state === "object" ? body.state : {};
+  if (Object.keys(state).length) {
+    const prev = await env.DB.prepare("SELECT data FROM sentry_live_state WHERE vin = ?").bind(vin).first<{ data: string }>();
+    const merged = { ...(prev ? JSON.parse(prev.data) : {}), ...state, updated_at: now };
+    await env.DB.prepare(
+      `INSERT INTO sentry_live_state (vin, data, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(vin) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+    ).bind(vin, JSON.stringify(merged), now).run();
+  }
+  const events = Array.isArray(body.events) ? body.events.slice(0, 20) : [];
+  const tokens = await env.DB.prepare(
+    "SELECT p.device_id, p.fcm_token FROM sentry_device_vins d JOIN sentry_push_tokens p ON p.device_id = d.device_id WHERE d.vin = ?",
+  ).bind(vin).all<{ device_id: string; fcm_token: string }>();
+  let sent = 0;
+  for (const target of tokens.results ?? []) {
+    for (const event of events) {
+      if (await sendPush(env, target, {
+        type: "event", kind: String(event.kind), title: String(event.title), description: String(event.description),
+        time: String(Math.floor(Number(event.time) || Date.now())),
+      }, true)) sent++;
+    }
+    if (Object.keys(state).length) {
+      await sendPush(env, target, { type: "state", state: JSON.stringify(state), time: String(Date.now()) }, false);
+    }
+  }
+  return json({ ok: true, devices: tokens.results?.length ?? 0, events_sent: sent });
+}
+
+// FCM HTTP v1 with a service-account JWT (RS256), cached for the life of the isolate.
+let fcmToken: { value: string; expires: number; project: string } | null = null;
+
+function base64url(data: ArrayBuffer | Uint8Array | string): string {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function fcmAccessToken(env: Env): Promise<{ value: string; project: string } | null> {
+  if (!env.FCM_SERVICE_ACCOUNT) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (fcmToken && fcmToken.expires - now > 120) return fcmToken;
+  const account = JSON.parse(env.FCM_SERVICE_ACCOUNT) as { client_email: string; private_key: string; project_id: string };
+  const pem = account.private_key.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const key = await crypto.subtle.importKey("pkcs8", decodeBase64(pem).buffer as ArrayBuffer, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const unsigned = `${base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${base64url(JSON.stringify({
+    iss: account.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600,
+  }))}`;
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned));
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${base64url(signature)}` }),
+  });
+  const data = await response.json().catch(() => ({})) as { access_token?: string; expires_in?: number };
+  if (!response.ok || !data.access_token) {
+    console.log("fcm_token_failed", response.status);
+    return null;
+  }
+  fcmToken = { value: data.access_token, expires: now + (data.expires_in ?? 3600), project: account.project_id };
+  return fcmToken;
+}
+
+async function sendPush(env: Env, target: { device_id: string; fcm_token: string }, data: Record<string, string>, urgent: boolean): Promise<boolean> {
+  const auth = await fcmAccessToken(env);
+  if (!auth) return false;
+  const response = await fetch(`https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${auth.value}`, "content-type": "application/json" },
+    body: JSON.stringify({ message: { token: target.fcm_token, data, android: { priority: urgent ? "HIGH" : "NORMAL", ttl: urgent ? "600s" : "3600s" } } }),
+  });
+  if (response.status === 404 || response.status === 400) {
+    const text = await response.text();
+    if (/UNREGISTERED|INVALID_ARGUMENT/.test(text)) {
+      await env.DB.prepare("DELETE FROM sentry_push_tokens WHERE device_id = ?").bind(target.device_id).run();
+    }
+    return false;
+  }
+  return response.ok;
 }
 
 // ---------- Owner-only setup helpers ----------
@@ -465,7 +693,7 @@ async function partnerToken(env: Env): Promise<string> {
       grant_type: "client_credentials",
       client_id: env.TESLA_CLIENT_ID,
       client_secret: env.TESLA_CLIENT_SECRET,
-      scope: "openid vehicle_device_data vehicle_location",
+      scope: "openid vehicle_device_data",
       audience: env.TESLA_AUDIENCE,
     }),
   });
@@ -545,6 +773,15 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/tesla/unlink") {
         return await handleUnlink(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/push/register") {
+        return await handleRegisterPush(request, env);
+      }
+      if (url.pathname.startsWith("/v1/telemetry/")) {
+        if (!isBridge(request, env)) return json({ error: "forbidden" }, 403);
+        if (request.method === "GET" && url.pathname === "/v1/telemetry/jobs") return await handleTelemetryJobs(env);
+        if (request.method === "POST" && url.pathname === "/v1/telemetry/jobs/result") return await handleTelemetryJobResult(request, env);
+        if (request.method === "POST" && url.pathname === "/v1/telemetry/ingest") return await handleTelemetryIngest(request, env);
       }
       if (request.method === "GET" && url.pathname === "/oauth/start") {
         if (!env.TESLA_CLIENT_ID || !env.TESLA_CLIENT_SECRET || !env.TESLA_REDIRECT_URI || !env.TESLA_AUDIENCE || !env.CENTRYALERT_ENCRYPTION_KEY) {

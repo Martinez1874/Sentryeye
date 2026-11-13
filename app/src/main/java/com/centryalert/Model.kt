@@ -3,10 +3,6 @@ package com.centryalert
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Vehicle state as returned by the Worker's /v1/vehicle/summary. Null = unknown. */
 data class VehicleSummary(
@@ -33,6 +29,13 @@ data class VehicleSummary(
     val shiftState: String?,
     val latitude: Double?,
     val longitude: Double?,
+    val tpmsFl: Double? = null,
+    val tpmsFr: Double? = null,
+    val tpmsRl: Double? = null,
+    val tpmsRr: Double? = null,
+    val tpmsWarning: List<String> = emptyList(),
+    /** True when the values come from Fleet Telemetry (real time). */
+    val telemetry: Boolean = false,
 ) {
     val isCharging get() = chargingState == "Charging" || chargingState == "Starting"
 
@@ -48,6 +51,10 @@ data class VehicleSummary(
         put("inside_temp", insideTemp ?: JSONObject.NULL); put("outside_temp", outsideTemp ?: JSONObject.NULL)
         put("climate_on", climateOn ?: JSONObject.NULL); put("shift_state", shiftState ?: JSONObject.NULL)
         put("latitude", latitude ?: JSONObject.NULL); put("longitude", longitude ?: JSONObject.NULL)
+        put("tpms_fl", tpmsFl ?: JSONObject.NULL); put("tpms_fr", tpmsFr ?: JSONObject.NULL)
+        put("tpms_rl", tpmsRl ?: JSONObject.NULL); put("tpms_rr", tpmsRr ?: JSONObject.NULL)
+        put("tpms_warning", JSONArray(tpmsWarning))
+        put("telemetry", telemetry)
     }
 
     companion object {
@@ -66,18 +73,23 @@ data class VehicleSummary(
             frunkOpen = o.bool("frunk_open"), windowsOpen = o.bool("windows_open"), sentryMode = o.bool("sentry_mode"),
             insideTemp = o.dbl("inside_temp"), outsideTemp = o.dbl("outside_temp"), climateOn = o.bool("climate_on"),
             shiftState = o.str("shift_state"), latitude = o.dbl("latitude"), longitude = o.dbl("longitude"),
+            tpmsFl = o.dbl("tpms_fl"), tpmsFr = o.dbl("tpms_fr"), tpmsRl = o.dbl("tpms_rl"), tpmsRr = o.dbl("tpms_rr"),
+            tpmsWarning = o.optJSONArray("tpms_warning")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+            telemetry = o.optBoolean("telemetry", false),
         )
     }
 }
 
-enum class EventCategory(val label: String) { SECURITY("Seguridad"), CHARGING("Carga"), BATTERY("Batería") }
+enum class EventCategory(val label: String) { SECURITY("Seguridad"), BATTERY("Batería") }
 
-enum class EventKind(val category: EventCategory) {
-    CHARGE_STARTED(EventCategory.CHARGING), CHARGE_COMPLETE(EventCategory.CHARGING), CHARGE_STOPPED(EventCategory.CHARGING),
-    CLIMATE_ON(EventCategory.CHARGING), CLIMATE_OFF(EventCategory.CHARGING),
-    LOCKED(EventCategory.SECURITY), UNLOCKED(EventCategory.SECURITY), DOOR_OPEN(EventCategory.SECURITY),
-    TRUNK_OPEN(EventCategory.SECURITY), SENTRY_ON(EventCategory.SECURITY), SENTRY_OFF(EventCategory.SECURITY),
-    ALARM(EventCategory.SECURITY), LOCATION(EventCategory.SECURITY), LOW_BATTERY(EventCategory.BATTERY),
+enum class EventKind(val category: EventCategory, val label: String, val available: Boolean = true) {
+    LOCKED(EventCategory.SECURITY, "Vehículo bloqueado"),
+    UNLOCKED(EventCategory.SECURITY, "Vehículo desbloqueado"),
+    SENTRY_ON(EventCategory.SECURITY, "Modo Centinela activado"),
+    SENTRY_OFF(EventCategory.SECURITY, "Modo Centinela desactivado"),
+    MOTION(EventCategory.SECURITY, "Movimiento detectado"),
+    ALARM(EventCategory.SECURITY, "Alarma de seguridad"),
+    LOW_BATTERY(EventCategory.BATTERY, "Batería baja"),
 }
 
 data class VehicleEvent(val id: Long, val kind: EventKind, val title: String, val description: String, val time: Long) {
@@ -101,40 +113,15 @@ object EventDetector {
         fun add(kind: EventKind, title: String, desc: String) { out += VehicleEvent(now * 100 + seq++, kind, title, desc, now) }
         fun changed(a: Boolean?, b: Boolean?, to: Boolean) = a != null && b != null && a != b && b == to
 
-        val wasCharging = prev.isCharging
-        if (!wasCharging && curr.isCharging) add(EventKind.CHARGE_STARTED, "Carga iniciada", "La carga ha comenzado.")
-        if (prev.chargingState != "Complete" && curr.chargingState == "Complete") add(EventKind.CHARGE_COMPLETE, "Carga finalizada", "La carga se ha completado.")
-        else if (wasCharging && prev.chargingState != null && curr.chargingState in setOf("Stopped", "Disconnected", "NoPower"))
-            add(EventKind.CHARGE_STOPPED, "Carga detenida", "La carga se ha detenido antes de completarse.")
-
         if (changed(prev.locked, curr.locked, true)) add(EventKind.LOCKED, "Vehículo bloqueado", "El vehículo se ha bloqueado.")
         if (changed(prev.locked, curr.locked, false)) add(EventKind.UNLOCKED, "Vehículo desbloqueado", "El vehículo se ha desbloqueado.")
-        if (changed(prev.doorsOpen, curr.doorsOpen, true)) add(EventKind.DOOR_OPEN, "Puerta abierta", "Se ha abierto una puerta del vehículo.")
-        if (changed(prev.trunkOpen, curr.trunkOpen, true) || changed(prev.frunkOpen, curr.frunkOpen, true))
-            add(EventKind.TRUNK_OPEN, "Maletero abierto", "Se ha abierto un maletero.")
         if (changed(prev.sentryMode, curr.sentryMode, true)) add(EventKind.SENTRY_ON, "Modo Centinela activado", "El vehículo está vigilando su entorno.")
         if (changed(prev.sentryMode, curr.sentryMode, false)) add(EventKind.SENTRY_OFF, "Modo Centinela desactivado", "El Modo Centinela se ha desactivado.")
-        if (changed(prev.climateOn, curr.climateOn, true)) add(EventKind.CLIMATE_ON, "Climatización iniciada", "La climatización se ha encendido.")
-        if (changed(prev.climateOn, curr.climateOn, false)) add(EventKind.CLIMATE_OFF, "Climatización finalizada", "La climatización se ha apagado.")
 
         val pb = prev.batteryLevel; val cb = curr.batteryLevel
         if (pb != null && cb != null && pb >= lowBattery && cb < lowBattery)
             add(EventKind.LOW_BATTERY, "Batería baja ($lowBattery %)", "El nivel de batería es del $cb %.")
-
-        val d = distanceMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
-        if (d != null && d > MOVE_THRESHOLD_M) {
-            val text = if (d >= 1000) String.format(ES_LOCALE, "%.1f km", d / 1000) else "${d.toInt()} m"
-            add(EventKind.LOCATION, "Cambio de ubicación", "El vehículo se ha desplazado $text.")
-        }
         return out
-    }
-
-    private fun distanceMeters(lat1: Double?, lon1: Double?, lat2: Double?, lon2: Double?): Double? {
-        if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(lat2 - lat1); val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2) * sin(dLat / 2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2) * sin(dLon / 2)
-        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 }
 
@@ -166,8 +153,8 @@ class Store(context: Context) {
         get() = prefs.getLong("last_sync", 0)
         set(v) = prefs.edit().putLong("last_sync", v).apply()
 
-    fun alertEnabled(c: EventCategory) = prefs.getBoolean("alert_${c.name}", true)
-    fun setAlertEnabled(c: EventCategory, v: Boolean) = prefs.edit().putBoolean("alert_${c.name}", v).apply()
+    fun alertEnabled(k: EventKind) = k.available && prefs.getBoolean("alert_kind_${k.name}", prefs.getBoolean("alert_${k.category.name}", true))
+    fun setAlertEnabled(k: EventKind, v: Boolean) = prefs.edit().putBoolean("alert_kind_${k.name}", v).apply()
 
     var snapshot: VehicleSummary?
         get() = prefs.getString("snapshot", null)?.let { runCatching { VehicleSummary.fromJson(JSONObject(it)) }.getOrNull() }
