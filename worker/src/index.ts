@@ -813,7 +813,13 @@ function partnerDomain(env: Env): string {
 /** Compares the public key published on the domain with the one Tesla has registered. */
 async function partnerCheck(env: Env, domain: string): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = { domain };
-  try {
+  if (domain === appDomain(env) && env.TESLA_PUBLIC_KEY_PEM) {
+    // A Worker cannot fetch its own workers.dev URL: read the key it serves directly.
+    const text = env.TESLA_PUBLIC_KEY_PEM.trim();
+    out.published_status = 200;
+    out.published_ok = /BEGIN PUBLIC KEY/.test(text);
+    out.published_key = out.published_ok ? text : null;
+  } else try {
     const res = await fetch(`https://${domain}${PUBLIC_KEY_PATH}`, { cf: { cacheTtl: 0 } } as RequestInit);
     const text = (await res.text()).trim();
     out.published_status = res.status;
