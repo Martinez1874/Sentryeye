@@ -14,10 +14,10 @@ export interface Env {
 const TESLA_AUTHORIZE = "https://auth.tesla.com/oauth2/v3/authorize";
 const TESLA_TOKEN = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token";
 const APP_CALLBACK = "sentryalert://oauth/callback";
-// vehicle_location is needed for "Cambio de ubicación". The owner can untick it on Tesla's consent screen.
-const SCOPES = "openid offline_access vehicle_device_data vehicle_location";
+// Location is not used by the app, so it is not requested.
+const SCOPES = "openid offline_access vehicle_device_data";
 const PUBLIC_KEY_PATH = "/.well-known/appspecific/com.tesla.3p.public-key.pem";
-const VEHICLE_DATA_ENDPOINTS = "charge_state;climate_state;drive_state;location_data;vehicle_state;vehicle_config";
+const VEHICLE_DATA_ENDPOINTS = "charge_state;climate_state;drive_state;vehicle_state;vehicle_config";
 // While the car is parked and idle we avoid live calls for this long so it can fall asleep.
 const IDLE_LIVE_INTERVAL_S = 25 * 60;
 const MILES_TO_KM = 1.609344;
@@ -494,7 +494,7 @@ async function partnerToken(env: Env): Promise<string> {
       grant_type: "client_credentials",
       client_id: env.TESLA_CLIENT_ID,
       client_secret: env.TESLA_CLIENT_SECRET,
-      scope: "openid vehicle_device_data vehicle_location",
+      scope: "openid vehicle_device_data",
       audience: env.TESLA_AUDIENCE,
     }),
   });

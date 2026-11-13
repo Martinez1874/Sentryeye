@@ -3,10 +3,6 @@ package com.centryalert
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Vehicle state as returned by the Worker's /v1/vehicle/summary. Null = unknown. */
 data class VehicleSummary(
@@ -80,22 +76,15 @@ data class VehicleSummary(
     }
 }
 
-enum class EventCategory(val label: String) { SECURITY("Seguridad"), CHARGING("Carga"), BATTERY("Batería") }
+enum class EventCategory(val label: String) { SECURITY("Seguridad"), BATTERY("Batería") }
 
 enum class EventKind(val category: EventCategory, val label: String, val available: Boolean = true) {
     LOCKED(EventCategory.SECURITY, "Vehículo bloqueado"),
     UNLOCKED(EventCategory.SECURITY, "Vehículo desbloqueado"),
-    DOOR_OPEN(EventCategory.SECURITY, "Puerta abierta"),
-    TRUNK_OPEN(EventCategory.SECURITY, "Maletero abierto"),
     SENTRY_ON(EventCategory.SECURITY, "Modo Centinela activado"),
     SENTRY_OFF(EventCategory.SECURITY, "Modo Centinela desactivado"),
-    LOCATION(EventCategory.SECURITY, "Cambio de ubicación"),
+    MOTION(EventCategory.SECURITY, "Movimiento detectado", available = false),
     ALARM(EventCategory.SECURITY, "Alarma de seguridad", available = false),
-    CHARGE_STARTED(EventCategory.CHARGING, "Carga iniciada"),
-    CHARGE_COMPLETE(EventCategory.CHARGING, "Carga finalizada"),
-    CHARGE_STOPPED(EventCategory.CHARGING, "Carga detenida"),
-    CLIMATE_ON(EventCategory.CHARGING, "Climatización iniciada"),
-    CLIMATE_OFF(EventCategory.CHARGING, "Climatización finalizada"),
     LOW_BATTERY(EventCategory.BATTERY, "Batería baja"),
 }
 
@@ -120,40 +109,15 @@ object EventDetector {
         fun add(kind: EventKind, title: String, desc: String) { out += VehicleEvent(now * 100 + seq++, kind, title, desc, now) }
         fun changed(a: Boolean?, b: Boolean?, to: Boolean) = a != null && b != null && a != b && b == to
 
-        val wasCharging = prev.isCharging
-        if (!wasCharging && curr.isCharging) add(EventKind.CHARGE_STARTED, "Carga iniciada", "La carga ha comenzado.")
-        if (prev.chargingState != "Complete" && curr.chargingState == "Complete") add(EventKind.CHARGE_COMPLETE, "Carga finalizada", "La carga se ha completado.")
-        else if (wasCharging && prev.chargingState != null && curr.chargingState in setOf("Stopped", "Disconnected", "NoPower"))
-            add(EventKind.CHARGE_STOPPED, "Carga detenida", "La carga se ha detenido antes de completarse.")
-
         if (changed(prev.locked, curr.locked, true)) add(EventKind.LOCKED, "Vehículo bloqueado", "El vehículo se ha bloqueado.")
         if (changed(prev.locked, curr.locked, false)) add(EventKind.UNLOCKED, "Vehículo desbloqueado", "El vehículo se ha desbloqueado.")
-        if (changed(prev.doorsOpen, curr.doorsOpen, true)) add(EventKind.DOOR_OPEN, "Puerta abierta", "Se ha abierto una puerta del vehículo.")
-        if (changed(prev.trunkOpen, curr.trunkOpen, true) || changed(prev.frunkOpen, curr.frunkOpen, true))
-            add(EventKind.TRUNK_OPEN, "Maletero abierto", "Se ha abierto un maletero.")
         if (changed(prev.sentryMode, curr.sentryMode, true)) add(EventKind.SENTRY_ON, "Modo Centinela activado", "El vehículo está vigilando su entorno.")
         if (changed(prev.sentryMode, curr.sentryMode, false)) add(EventKind.SENTRY_OFF, "Modo Centinela desactivado", "El Modo Centinela se ha desactivado.")
-        if (changed(prev.climateOn, curr.climateOn, true)) add(EventKind.CLIMATE_ON, "Climatización iniciada", "La climatización se ha encendido.")
-        if (changed(prev.climateOn, curr.climateOn, false)) add(EventKind.CLIMATE_OFF, "Climatización finalizada", "La climatización se ha apagado.")
 
         val pb = prev.batteryLevel; val cb = curr.batteryLevel
         if (pb != null && cb != null && pb >= lowBattery && cb < lowBattery)
             add(EventKind.LOW_BATTERY, "Batería baja ($lowBattery %)", "El nivel de batería es del $cb %.")
-
-        val d = distanceMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
-        if (d != null && d > MOVE_THRESHOLD_M) {
-            val text = if (d >= 1000) String.format(ES_LOCALE, "%.1f km", d / 1000) else "${d.toInt()} m"
-            add(EventKind.LOCATION, "Cambio de ubicación", "El vehículo se ha desplazado $text.")
-        }
         return out
-    }
-
-    private fun distanceMeters(lat1: Double?, lon1: Double?, lat2: Double?, lon2: Double?): Double? {
-        if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(lat2 - lat1); val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2) * sin(dLat / 2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2) * sin(dLon / 2)
-        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 }
 
@@ -204,47 +168,4 @@ class Store(context: Context) {
     fun clearVehicleData() = prefs.edit().remove("snapshot").remove("events").remove("last_sync").apply()
 
     companion object { const val MAX_EVENTS = 300 }
-}
-
-data class TrackPoint(val time: Long, val lat: Double, val lon: Double)
-
-/** Positions recorded at each sync (only when the car has moved), kept for one year. */
-class LocationTrack(context: Context) {
-    private val file = java.io.File(context.applicationContext.filesDir, "track.csv")
-
-    @Synchronized
-    fun record(time: Long, lat: Double, lon: Double) {
-        val last = all().lastOrNull()
-        if (last != null && distance(last.lat, last.lon, lat, lon) < MIN_MOVE_M) return
-        file.appendText("$time,$lat,$lon\n")
-        if (file.length() > 3_000_000) prune(time - YEAR_MS)
-    }
-
-    @Synchronized
-    fun all(): List<TrackPoint> = if (!file.exists()) emptyList() else file.readLines().mapNotNull { line ->
-        val p = line.split(',')
-        if (p.size != 3) null else runCatching { TrackPoint(p[0].toLong(), p[1].toDouble(), p[2].toDouble()) }.getOrNull()
-    }
-
-    fun since(from: Long) = all().filter { it.time >= from }
-
-    @Synchronized
-    fun clear() { file.delete() }
-
-    private fun prune(from: Long) {
-        val keep = all().filter { it.time >= from }
-        file.writeText(keep.joinToString("") { "${it.time},${it.lat},${it.lon}\n" })
-    }
-
-    companion object {
-        private const val MIN_MOVE_M = 40.0
-        private const val YEAR_MS = 366L * 24 * 3600 * 1000
-
-        fun distance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-            val r = 6_371_000.0
-            val dLat = Math.toRadians(lat2 - lat1); val dLon = Math.toRadians(lon2 - lon1)
-            val a = sin(dLat / 2) * sin(dLat / 2) + cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2) * sin(dLon / 2)
-            return r * 2 * atan2(sqrt(a), sqrt(1 - a))
-        }
-    }
 }

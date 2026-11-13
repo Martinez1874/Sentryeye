@@ -22,20 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import android.graphics.drawable.GradientDrawable
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.TilesOverlay
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,12 +115,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Notifier.createChannel(this)
-        Configuration.getInstance().apply {
-            load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
-            userAgentValue = "CentryAlert/$packageName"
-            osmdroidBasePath = filesDir
-            osmdroidTileCache = java.io.File(cacheDir, "osm-tiles")
-        }
         handle(intent)
         setContent {
             CentryAlertApp(
@@ -234,7 +214,6 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
             SyncWorker.cancel(context)
             store.linked = false
             store.clearVehicleData()
-            LocationTrack(context).clear()
             linked = false; summary = null; events = emptyList(); lastSync = 0; error = null; goTo("Inicio")
         }
     }
@@ -365,16 +344,14 @@ private fun AppIcon(res: Int, tint: Color, size: Dp, description: String? = null
 private fun EventIcon(kind: EventKind, size: Dp = 26.dp) {
     when (kind) {
         EventKind.LOW_BATTERY -> BatteryGlyph(15, Yellow, Modifier.size(width = size, height = size * 0.55f))
-        EventKind.CHARGE_STARTED, EventKind.CHARGE_COMPLETE, EventKind.CHARGE_STOPPED -> AppIcon(R.drawable.ic_bolt, Green, size)
         EventKind.LOCKED -> AppIcon(R.drawable.ic_lock, Blue, size)
         EventKind.UNLOCKED -> AppIcon(R.drawable.ic_lock_open, Yellow, size)
-        EventKind.DOOR_OPEN, EventKind.TRUNK_OPEN, EventKind.ALARM -> AppIcon(R.drawable.ic_car_front, Red, size)
+        EventKind.ALARM, EventKind.MOTION -> AppIcon(R.drawable.ic_car_front, Red, size)
         else -> {
             val (icon, tint) = when (kind) {
-                EventKind.CLIMATE_ON, EventKind.CLIMATE_OFF -> Icons.Filled.AcUnit to Color(0xFF56CCF2)
                 EventKind.SENTRY_ON -> Icons.Filled.Visibility to Red
                 EventKind.SENTRY_OFF -> Icons.Filled.VisibilityOff to Color(0xFF9A9CA2)
-                else -> Icons.Filled.LocationOn to Color(0xFFB0B3B8)
+                else -> Icons.Filled.Notifications to Color(0xFFB0B3B8)
             }
             Icon(icon, null, tint = tint, modifier = Modifier.size(size))
         }
@@ -550,8 +527,6 @@ private fun HomeScreen(
                     }
                 }
             }
-            // Mapa con ubicación y recorrido
-            item { RouteCard(s, lastSync, paintAccent(paint)) }
             // Estado
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -630,155 +605,6 @@ private fun TyreCard(s: VehicleSummary?) {
             Spacer(Modifier.height(8.dp))
             Text("Tesla aún no ha enviado presiones. Aparecen tras conducir unos minutos.", color = pal.muted, fontSize = 12.sp)
         }
-    }
-}
-
-private val Periods = listOf("Hoy", "Semana", "Mes", "Año")
-
-private fun periodStart(period: String, now: Long): Long = when (period) {
-    "Hoy" -> Calendar.getInstance().apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-    "Semana" -> now - 7L * 86_400_000
-    "Mes" -> now - 30L * 86_400_000
-    else -> now - 365L * 86_400_000
-}
-
-@Composable
-private fun RouteCard(s: VehicleSummary?, lastSync: Long, accent: Color) {
-    val pal = LocalPal.current
-    val context = LocalContext.current
-    var period by remember { mutableStateOf("Hoy") }
-    val track = remember(period, lastSync) {
-        val now = System.currentTimeMillis()
-        LocationTrack(context).since(periodStart(period, now))
-    }
-    val current = if (s?.latitude != null && s.longitude != null) GeoPoint(s.latitude, s.longitude)
-        else LocationTrack(context).all().lastOrNull()?.let { GeoPoint(it.lat, it.lon) }
-    val km = remember(track) {
-        track.zipWithNext { a, b -> LocationTrack.distance(a.lat, a.lon, b.lat, b.lon) }.sum() / 1000
-    }
-    Panel(padding = 10.dp) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Periods.forEach { p -> Box(Modifier.weight(1f)) { PeriodButton(p, p == period) { period = p } } }
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(12.dp)).background(pal.chip)) {
-            if (current == null) {
-                Text(
-                    "Ubicación no disponible.\nAutoriza el permiso de ubicación al vincular tu cuenta Tesla.",
-                    color = pal.muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(20.dp),
-                )
-            } else {
-                CarMap(current, track.map { GeoPoint(it.lat, it.lon) }, accent, pal.dark)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            if (track.size < 2) "Sin desplazamientos registrados en este periodo"
-            else String.format(ES_LOCALE, "%.1f km recorridos · %d posiciones", km, track.size),
-            color = pal.muted, fontSize = 12.sp,
-        )
-    }
-}
-
-@Composable
-private fun PeriodButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    val pal = LocalPal.current
-    Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (selected) Red else pal.chip).clickable(onClick = onClick).padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (selected) Color.White else pal.text, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-}
-
-@Composable
-private fun CarMap(current: GeoPoint, route: List<GeoPoint>, accent: Color, dark: Boolean) {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val context = LocalContext.current
-    val map = remember {
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            isTilesScaledToDpi = true
-            controller.setZoom(15.0)
-            // Keep finger drags on the map instead of swiping to the next screen.
-            setOnTouchListener { v, _ -> v.parent?.requestDisallowInterceptTouchEvent(true); false }
-        }
-    }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> map.onResume()
-                Lifecycle.Event.ON_PAUSE -> map.onPause()
-                else -> {}
-            }
-        }
-        lifecycle.addObserver(observer)
-        map.onResume()
-        onDispose { lifecycle.removeObserver(observer); map.onPause(); map.onDetach() }
-    }
-    AndroidView({ map }, Modifier.fillMaxSize()) { m ->
-        m.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
-        m.overlays.clear()
-        val argb = android.graphics.Color.argb((accent.alpha * 255).toInt(), (accent.red * 255).toInt(), (accent.green * 255).toInt(), (accent.blue * 255).toInt())
-        if (route.size >= 2) {
-            m.overlays.add(Polyline(m).apply {
-                setPoints(route)
-                outlinePaint.color = argb
-                outlinePaint.strokeWidth = 9f
-                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-            })
-        }
-        m.overlays.add(Marker(m).apply {
-            position = current
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-            icon = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(android.graphics.Color.rgb(232, 33, 39))
-                setStroke(6, android.graphics.Color.WHITE)
-                setSize(46, 46)
-            }
-            title = "Tu coche"
-        })
-        val all = route + current
-        if (all.size >= 2) {
-            val box = BoundingBox.fromGeoPointsSafe(all)
-            if (box.latitudeSpan > 0.0005 || box.longitudeSpanWithDateLine > 0.0005) {
-                m.post { m.zoomToBoundingBox(box.increaseByScale(1.25f), false) }
-            } else m.controller.setCenter(current)
-        } else {
-            m.controller.setZoom(16.0)
-            m.controller.setCenter(current)
-        }
-        m.invalidate()
-    }
-}
-
-private fun chargeText(s: VehicleSummary?): Pair<String, String> = when (s?.chargingState) {
-    null -> (if (s == null) "--" else "Sin carga") to (if (s == null) "Sin datos" else "En reposo")
-    "Charging", "Starting" -> "Cargando" to (s.minutesToFull?.takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min restantes" else "$m min restantes" } ?: "Hasta ${s.chargeLimit ?: 100} %")
-    "Complete" -> "Carga completa" to "Límite ${s.chargeLimit ?: 100} %"
-    "Stopped" -> "Carga detenida" to "Cable conectado"
-    else -> "Sin carga" to "En reposo"
-}
-
-private fun issueOf(s: VehicleSummary?, lowBattery: Int): String? = when {
-    s == null -> null
-    s.doorsOpen == true -> "Puerta abierta"
-    s.trunkOpen == true || s.frunkOpen == true -> "Maletero abierto"
-    s.windowsOpen == true -> "Ventanilla abierta"
-    s.locked == false && (s.shiftState == null || s.shiftState == "P") -> "Sin bloquear"
-    (s.batteryLevel ?: 100) < lowBattery -> "Batería baja"
-    else -> null
-}
-
-@Composable
-private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String, subtitle: String) {
-    val pal = LocalPal.current
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
-        icon()
-        Spacer(Modifier.height(10.dp))
-        Text(title, color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1007,7 +833,7 @@ private fun SettingsScreen(
                             icon = { EventIcon(kind, 20.dp) },
                             label = label,
                             subtitle = when {
-                                !kind.available -> "No disponible: requiere telemetría en tiempo real"
+                                !kind.available -> "Llegará con la telemetría en tiempo real"
                                 kind == EventKind.LOW_BATTERY -> "Toca el texto para cambiar el umbral"
                                 else -> null
                             },
@@ -1099,7 +925,7 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                 "1. Pulsa «Vincular cuenta Tesla» e inicia sesión en la web oficial de Tesla.\n" +
                     "2. Autoriza el acceso a los datos del vehículo (y a la ubicación si quieres avisos de movimiento).\n" +
                     "3. Al volver, la app se conecta sola y empieza a vigilar el estado del coche.\n\n" +
-                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada 15 minutos aproximadamente (el mínimo que permite Android en segundo plano), " +
+                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada hora en segundo plano y al abrir la app, " +
                     "sin despertar el coche cuando está dormido. Los avisos no son instantáneos y no sustituyen a la app oficial ni a un sistema de alarma.\n\n" +
                     "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
             )
