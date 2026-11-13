@@ -37,8 +37,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,6 +98,21 @@ private fun carImage(paint: String) = when (paint) {
     "silver" -> R.drawable.car_silver
     else -> R.drawable.car_red
 }
+
+/** Draws the car: a preset render, or the white base tinted with the chosen colour (any colour). */
+@Composable
+private fun CarImage(paint: String, paintColor: Int, modifier: Modifier, description: String? = null, scale: ContentScale = ContentScale.Fit) {
+    if (paint == "custom") {
+        Image(
+            painterResource(R.drawable.car_white), description, modifier, contentScale = scale,
+            colorFilter = ColorFilter.tint(Color(paintColor), BlendMode.Modulate),
+        )
+    } else {
+        Image(painterResource(carImage(paint)), description, modifier, contentScale = scale)
+    }
+}
+
+internal fun accentColor(paint: String, paintColor: Int): Color = if (paint == "custom") Color(paintColor) else paintAccent(paint)
 
 internal val Tabs = listOf("Inicio", "Alertas", "Historial", "Ajustes")
 
@@ -157,6 +174,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     val pager = rememberPagerState { Tabs.size }
     fun goTo(name: String) { scope.launch { pager.animateScrollToPage(Tabs.indexOf(name).coerceAtLeast(0)) } }
     var paint by remember { mutableStateOf(store.paint) }
+    var paintColor by remember { mutableStateOf(store.paintColor) }
     var theme by remember { mutableStateOf(store.theme) }
     var model by remember { mutableStateOf(store.model) }
     var lowBattery by remember { mutableIntStateOf(store.lowBattery) }
@@ -281,7 +299,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1, key = { Tabs[it] }) { page ->
                             when (Tabs[page]) {
                                 "Inicio" -> HomeScreen(
-                                    summary, model, paint, lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    summary, model, paint, paintColor, lastSync, now, error, needsRelink, refreshing, lowBattery,
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
@@ -289,7 +307,9 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
                                     model = model, onModel = { m, auto -> store.modelFromCar = auto; val v = if (auto) summary?.model ?: m else m; model = v; store.model = v },
-                                    paint = paint, onPaint = { paint = it; store.paint = it },
+                                    paint = paint, paintColor = paintColor,
+                                    onPaint = { paint = it; store.paint = it },
+                                    onPaintColor = { c -> paintColor = c; store.paintColor = c; paint = "custom"; store.paint = "custom" },
                                     theme = theme, onTheme = { theme = it; store.theme = it },
                                     connected = !needsRelink, onRelink = ::startLink, onUnlink = ::unlink,
                                     toggles = alertToggles, onToggle = { k, v -> store.setAlertEnabled(k, v); alertToggles = alertToggles + (k to v); if (v) askNotificationPermission() },
@@ -297,7 +317,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                 )
                             }
                         }
-                        BottomNav(Tabs[pager.currentPage], paintAccent(paint)) { goTo(it) }
+                        BottomNav(Tabs[pager.currentPage], accentColor(paint, paintColor)) { goTo(it) }
                     }
                 }
                 if (showInfo) InfoDialog { showInfo = false }
@@ -514,7 +534,7 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 
 @Composable
 internal fun HomeScreen(
-    s: VehicleSummary?, model: String, paint: String, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
+    s: VehicleSummary?, model: String, paint: String, paintColor: Int, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
     refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
@@ -547,10 +567,7 @@ internal fun HomeScreen(
             }
             // Coche grande sobre el fondo + estado + batería
             item {
-                Image(
-                    painterResource(carImage(paint)), model,
-                    Modifier.fillMaxWidth().aspectRatio(1.70f), contentScale = ContentScale.Fit,
-                )
+                CarImage(paint, paintColor, Modifier.fillMaxWidth().aspectRatio(1.70f), model)
             }
             item {
                 Panel(padding = 14.dp) {
@@ -840,7 +857,7 @@ private fun toCsv(events: List<VehicleEvent>): String {
 
 @Composable
 internal fun SettingsScreen(
-    model: String, onModel: (String, Boolean) -> Unit, paint: String, onPaint: (String) -> Unit,
+    model: String, onModel: (String, Boolean) -> Unit, paint: String, paintColor: Int, onPaint: (String) -> Unit, onPaintColor: (Int) -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
     toggles: Map<EventKind, Boolean>, onToggle: (EventKind, Boolean) -> Unit,
     lowBattery: Int, onLowBattery: (Int) -> Unit,
@@ -850,6 +867,7 @@ internal fun SettingsScreen(
     var modelMenu by remember { mutableStateOf(false) }
     var accountDialog by remember { mutableStateOf(false) }
     var batteryDialog by remember { mutableStateOf(false) }
+    var colorPicker by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(Icons.Filled.Settings, "Ajustes")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
@@ -857,7 +875,7 @@ internal fun SettingsScreen(
             Panel {
                 Box {
                     Row(Modifier.fillMaxWidth().clickable { modelMenu = true }, verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(carImage(paint)), null, Modifier.size(width = 92.dp, height = 46.dp), contentScale = ContentScale.Fit)
+                        CarImage(paint, paintColor, Modifier.size(width = 92.dp, height = 46.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Vehículo", color = pal.text, fontSize = 15.sp)
@@ -890,8 +908,21 @@ internal fun SettingsScreen(
                             }
                         }
                     }
+                    // Color libre: cualquier color
+                    val customSelected = paint == "custom"
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape)
+                            .background(if (customSelected) Brush.linearGradient(listOf(Color(paintColor), Color(paintColor))) else Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
+                            .border(if (customSelected) 2.dp else 1.dp, if (customSelected) Color.White else pal.divider, CircleShape)
+                            .clickable { colorPicker = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (customSelected) Box(Modifier.size(20.dp).background(Color(paintColor), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        } else Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
                     Spacer(Modifier.weight(1f))
-                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
+                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted, modifier = Modifier.clickable { colorPicker = true })
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("Tema de la app", color = pal.text, fontSize = 15.sp)
@@ -967,6 +998,39 @@ internal fun SettingsScreen(
             dismissButton = { TextButton(onClick = { batteryDialog = false }) { Text("Cancelar") } },
         )
     }
+    if (colorPicker) ColorPickerDialog(
+        initial = if (paint == "custom") paintColor else android.graphics.Color.rgb(200, 16, 46),
+        onDismiss = { colorPicker = false },
+        onPick = { colorPicker = false; onPaintColor(it) },
+    )
+}
+
+@Composable
+private fun ColorPickerDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val pal = LocalPal.current
+    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
+    var h by remember { mutableFloatStateOf(hsv[0]) }
+    var sat by remember { mutableFloatStateOf(hsv[1]) }
+    var value by remember { mutableFloatStateOf(hsv[2]) }
+    val color = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, value)))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Color del vehículo") },
+        text = {
+            Column {
+                Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(10.dp)).background(color).border(1.dp, pal.divider, RoundedCornerShape(10.dp)))
+                Spacer(Modifier.height(14.dp))
+                Text("Tono", color = pal.muted, fontSize = 13.sp)
+                Slider(h, { h = it }, valueRange = 0f..360f, colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color))
+                Text("Saturación", color = pal.muted, fontSize = 13.sp)
+                Slider(sat, { sat = it }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color))
+                Text("Brillo", color = pal.muted, fontSize = 13.sp)
+                Slider(value, { value = it }, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, value))) }) { Text("Aplicar", color = Red) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable
@@ -1073,7 +1137,7 @@ private fun InfoDialog(onDismiss: () -> Unit) {
 @Composable
 private fun PolicyDialog(onAccept: () -> Unit, onDismiss: () -> Unit) {
     val s = strings(Consent.lang())
-    val text = remember { legalText(Consent.lang()) }
+    val text = remember { legalText(Consent.lang()) + "\n\n\n────────\n\n\n" + disclaimerText(Consent.lang()) }
     val scroll = rememberScrollState()
     // "Leído" = se ha llegado al final del texto (o el texto cabe entero en pantalla).
     val reachedBottom by remember { derivedStateOf { scroll.maxValue == 0 || scroll.value >= scroll.maxValue - 4 } }

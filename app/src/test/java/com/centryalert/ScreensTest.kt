@@ -61,7 +61,7 @@ class ScreensTest {
 
     @Test fun inicio() = captureRoboImage("../docs/capturas/2-inicio.png") {
         Frame("Inicio") {
-            HomeScreen(car, "Model S", "red", now, now, null, false, false, 20, {}, {}, {}, {})
+            HomeScreen(car, "Model S", "red", 0xFFC8102E.toInt(), now, now, null, false, false, 20, {}, {}, {}, {})
         }
     }
 
@@ -76,7 +76,7 @@ class ScreensTest {
     @Test fun ajustes() = captureRoboImage("../docs/capturas/5-ajustes.png") {
         Frame("Ajustes") {
             SettingsScreen(
-                model = "Model S", onModel = { _, _ -> }, paint = "red", onPaint = {}, theme = "dark", onTheme = {},
+                model = "Model S", onModel = { _, _ -> }, paint = "red", paintColor = 0xFFC8102E.toInt(), onPaint = {}, onPaintColor = {}, theme = "dark", onTheme = {},
                 connected = true, onRelink = {}, onUnlink = {},
                 toggles = EventKind.entries.associateWith { true }, onToggle = { _, _ -> },
                 lowBattery = 20, onLowBattery = {},
@@ -88,7 +88,7 @@ class ScreensTest {
     @Test fun ajustesCompleto() = captureRoboImage("../docs/capturas/6-ajustes-completo.png") {
         Frame("Ajustes") {
             SettingsScreen(
-                model = "Model S", onModel = { _, _ -> }, paint = "red", onPaint = {}, theme = "dark", onTheme = {},
+                model = "Model S", onModel = { _, _ -> }, paint = "red", paintColor = 0xFFC8102E.toInt(), onPaint = {}, onPaintColor = {}, theme = "dark", onTheme = {},
                 connected = true, onRelink = {}, onUnlink = {},
                 toggles = EventKind.entries.associateWith { it != EventKind.SENTRY_OFF }, onToggle = { _, _ -> },
                 lowBattery = 20, onLowBattery = {},
@@ -99,7 +99,7 @@ class ScreensTest {
     @Config(qualifiers = "w411dp-h1300dp-xxhdpi")
     @Test fun inicioCompleto() = captureRoboImage("../docs/capturas/7-inicio-completo.png") {
         Frame("Inicio") {
-            HomeScreen(car, "Model S", "red", now, now, null, false, false, 20, {}, {}, {}, {})
+            HomeScreen(car, "Model S", "red", 0xFFC8102E.toInt(), now, now, null, false, false, 20, {}, {}, {}, {})
         }
     }
 }

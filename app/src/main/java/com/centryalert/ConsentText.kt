@@ -28,12 +28,14 @@ data class ConsentStrings(
     val fHashText: String,
     val fHashRecord: String,
     val pdfTextHeader: String,
+    val pdfDisclaimerHeader: String,
+    val fDisclaimerVersion: String,
     val pdfFooter: String,
 )
 
 fun strings(lang: String): ConsentStrings = when (lang) {
     "es" -> ConsentStrings(
-        checkbox = "He leído y acepto la política de privacidad de SentryAlert.",
+        checkbox = "He leído y acepto la política de privacidad y el descargo de responsabilidad de SentryAlert.",
         link = "Consulta la política completa de privacidad y protección de datos",
         dialogTitle = "Política de privacidad y protección de datos",
         scrollHint = "Desliza hasta el final para poder aceptar",
@@ -58,10 +60,12 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "Huella SHA-256 del texto",
         fHashRecord = "Huella SHA-256 del registro",
         pdfTextHeader = "Texto aceptado",
+        pdfDisclaimerHeader = "Descargo de responsabilidad aceptado",
+        fDisclaimerVersion = "Versión del descargo aceptado",
         pdfFooter = "SentryAlert · Documento generado en tu dispositivo.",
     )
     "ca" -> ConsentStrings(
-        checkbox = "He llegit i accepto la política de privadesa de SentryAlert.",
+        checkbox = "He llegit i accepto la política de privadesa i el descàrrec de responsabilitat de SentryAlert.",
         link = "Consulta la política completa de privadesa i protecció de dades",
         dialogTitle = "Política de privadesa i protecció de dades",
         scrollHint = "Llisca fins al final per poder acceptar",
@@ -86,10 +90,12 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "Empremta SHA-256 del text",
         fHashRecord = "Empremta SHA-256 del registre",
         pdfTextHeader = "Text acceptat",
+        pdfDisclaimerHeader = "Descàrrec de responsabilitat acceptat",
+        fDisclaimerVersion = "Versió del descàrrec acceptat",
         pdfFooter = "SentryAlert · Document generat al teu dispositiu.",
     )
     else -> ConsentStrings(
-        checkbox = "I have read and accept the SentryAlert privacy policy.",
+        checkbox = "I have read and accept the SentryAlert privacy policy and liability disclaimer.",
         link = "Read the full privacy and data protection policy",
         dialogTitle = "Privacy and data protection policy",
         scrollHint = "Scroll to the end to be able to accept",
@@ -114,6 +120,8 @@ fun strings(lang: String): ConsentStrings = when (lang) {
         fHashText = "SHA-256 fingerprint of the text",
         fHashRecord = "SHA-256 fingerprint of the record",
         pdfTextHeader = "Accepted text",
+        pdfDisclaimerHeader = "Accepted liability disclaimer",
+        fDisclaimerVersion = "Version of the accepted disclaimer",
         pdfFooter = "SentryAlert · Document generated on your device.",
     )
 }
@@ -240,4 +248,95 @@ You may exercise at any time your rights of access, rectification, erasure, obje
 Data travels encrypted and the access token is stored encrypted on your phone. SentryAlert does not replace Tesla's official app or an alarm system; alerts may be delayed or fail to arrive.
 
 By tapping "I have read and accept" you confirm that you have read this policy in full and accept the processing of your data as described here.
+""".trim()
+
+/** The versioned liability disclaimer, accepted together with the privacy policy. */
+fun disclaimerText(lang: String): String = when (lang) {
+    "es" -> ES_DISCLAIMER
+    "ca" -> CA_DISCLAIMER
+    else -> EN_DISCLAIMER
+}
+
+private val ES_DISCLAIMER = """
+DESCARGO DE RESPONSABILIDAD Y CONDICIONES DE USO DE SENTRYALERT
+Versión ${Consent.DISCLAIMER_VERSION} · ${Consent.LEGAL_DATE}
+
+Al pulsar «He leído y acepto» declaras haber leído y aceptado este descargo de responsabilidad, además de la política de privacidad.
+
+1. APLICACIÓN INDEPENDIENTE
+SentryAlert es una aplicación independiente y no oficial. No está afiliada, patrocinada ni respaldada por Tesla, Inc. ni por ninguna de sus filiales. «Tesla», «Model S/3/X/Y», «Cybertruck» y «Modo Centinela» son marcas de sus respectivos titulares y se usan solo con fines descriptivos.
+
+2. HERRAMIENTA INFORMATIVA, NO UN SISTEMA DE SEGURIDAD
+SentryAlert es una herramienta meramente informativa y de conveniencia. NO es un sistema de alarma, de seguridad, antirrobo, de emergencia ni de respuesta rápida, y no sustituye a la aplicación oficial de Tesla ni a ningún dispositivo o servicio de seguridad. No debes confiar en ella para la protección de personas o bienes.
+
+3. SIN GARANTÍA DE DISPONIBILIDAD NI DE AVISOS
+El funcionamiento depende de terceros ajenos al responsable (la Fleet API y los servidores de Tesla, la cobertura de datos, Google Firebase y la red del dispositivo). Por ello, los avisos pueden retrasarse, llegar incompletos, duplicados o no llegar, y los datos mostrados pueden ser inexactos o no estar actualizados. El servicio puede interrumpirse o finalizar en cualquier momento.
+
+4. EXENCIÓN DE GARANTÍAS
+El servicio se presta «tal cual» y «según disponibilidad», sin garantías de ningún tipo, expresas o implícitas, incluidas las de idoneidad para un fin concreto, exactitud o funcionamiento ininterrumpido, en la máxima medida permitida por la ley.
+
+5. LIMITACIÓN DE RESPONSABILIDAD
+En la máxima medida permitida por la ley aplicable, el responsable no será responsable de daños o perjuicios directos o indirectos, incidentales o consecuentes (como robo, hurto, daños al vehículo, pérdidas económicas o un aviso no recibido o recibido con retraso) derivados del uso o de la imposibilidad de uso de SentryAlert. Nada de lo aquí dispuesto excluye la responsabilidad que no pueda excluirse legalmente ni afecta a los derechos que te reconozca como consumidor la normativa imperativa.
+
+6. RESPONSABILIDAD DEL USUARIO
+Eres responsable del uso lícito de la app, de tu cuenta Tesla y de las autorizaciones que concedes. Declaras que solo vincularás y vigilarás vehículos de tu propiedad o para los que tengas autorización expresa del titular. El uso para vigilar vehículos ajenos sin autorización queda prohibido.
+
+7. ACEPTACIÓN
+La aceptación de este descargo es condición necesaria para usar SentryAlert. Si no estás de acuerdo, no vincules tu cuenta ni utilices la aplicación.
+""".trim()
+
+private val CA_DISCLAIMER = """
+DESCÀRREC DE RESPONSABILITAT I CONDICIONS D'ÚS DE SENTRYALERT
+Versió ${Consent.DISCLAIMER_VERSION} · ${Consent.LEGAL_DATE}
+
+En prémer «He llegit i accepto» declares haver llegit i acceptat aquest descàrrec de responsabilitat, a més de la política de privadesa.
+
+1. APLICACIÓ INDEPENDENT
+SentryAlert és una aplicació independent i no oficial. No està afiliada, patrocinada ni avalada per Tesla, Inc. ni per cap de les seves filials. «Tesla», «Model S/3/X/Y», «Cybertruck» i «Mode Sentinella» són marques dels seus titulars respectius i s'usen només amb finalitats descriptives.
+
+2. EINA INFORMATIVA, NO UN SISTEMA DE SEGURETAT
+SentryAlert és una eina merament informativa i de conveniència. NO és un sistema d'alarma, de seguretat, antirobatori, d'emergència ni de resposta ràpida, i no substitueix l'aplicació oficial de Tesla ni cap dispositiu o servei de seguretat. No hi has de confiar per a la protecció de persones o béns.
+
+3. SENSE GARANTIA DE DISPONIBILITAT NI D'AVISOS
+El funcionament depèn de tercers aliens al responsable (la Fleet API i els servidors de Tesla, la cobertura de dades, Google Firebase i la xarxa del dispositiu). Per això, els avisos es poden retardar, arribar incomplets, duplicats o no arribar, i les dades mostrades poden ser inexactes o no estar actualitzades. El servei es pot interrompre o finalitzar en qualsevol moment.
+
+4. EXEMPCIÓ DE GARANTIES
+El servei es presta «tal com és» i «segons disponibilitat», sense garanties de cap mena, expresses o implícites, incloses les d'idoneïtat per a una finalitat concreta, exactitud o funcionament ininterromput, en la màxima mesura permesa per la llei.
+
+5. LIMITACIÓ DE RESPONSABILITAT
+En la màxima mesura permesa per la llei aplicable, el responsable no serà responsable de danys o perjudicis directes o indirectes, incidentals o conseqüents (com ara robatori, furt, danys al vehicle, pèrdues econòmiques o un avís no rebut o rebut amb retard) derivats de l'ús o de la impossibilitat d'ús de SentryAlert. Res del que aquí es disposa no exclou la responsabilitat que no es pugui excloure legalment ni afecta els drets que et reconegui com a consumidor la normativa imperativa.
+
+6. RESPONSABILITAT DE L'USUARI
+Ets responsable de l'ús lícit de l'app, del teu compte Tesla i de les autoritzacions que concedeixes. Declares que només vincularàs i vigilaràs vehicles de la teva propietat o per als quals tinguis autorització expressa del titular. L'ús per vigilar vehicles aliens sense autorització queda prohibit.
+
+7. ACCEPTACIÓ
+L'acceptació d'aquest descàrrec és condició necessària per usar SentryAlert. Si no hi estàs d'acord, no vinculis el teu compte ni utilitzis l'aplicació.
+""".trim()
+
+private val EN_DISCLAIMER = """
+SENTRYALERT LIABILITY DISCLAIMER AND TERMS OF USE
+Version ${Consent.DISCLAIMER_VERSION} · ${Consent.LEGAL_DATE}
+
+By tapping "I have read and accept" you declare that you have read and accepted this liability disclaimer, in addition to the privacy policy.
+
+1. INDEPENDENT APPLICATION
+SentryAlert is an independent, unofficial application. It is not affiliated with, sponsored by or endorsed by Tesla, Inc. or any of its affiliates. "Tesla", "Model S/3/X/Y", "Cybertruck" and "Sentry Mode" are trademarks of their respective owners and are used for descriptive purposes only.
+
+2. INFORMATIONAL TOOL, NOT A SECURITY SYSTEM
+SentryAlert is a purely informational, convenience tool. It is NOT an alarm, security, anti-theft, emergency or rapid-response system, and it does not replace Tesla's official app or any security device or service. You must not rely on it for the protection of people or property.
+
+3. NO GUARANTEE OF AVAILABILITY OR ALERTS
+Operation depends on third parties outside the controller's control (Tesla's Fleet API and servers, data coverage, Google Firebase and the device network). Alerts may therefore be delayed, incomplete, duplicated or fail to arrive, and the data shown may be inaccurate or out of date. The service may be interrupted or discontinued at any time.
+
+4. DISCLAIMER OF WARRANTIES
+The service is provided "as is" and "as available", without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy or uninterrupted operation, to the maximum extent permitted by law.
+
+5. LIMITATION OF LIABILITY
+To the maximum extent permitted by applicable law, the controller shall not be liable for any direct or indirect, incidental or consequential loss or damage (such as theft, vehicle damage, financial loss or an alert not received or received late) arising from the use of, or inability to use, SentryAlert. Nothing herein excludes liability that cannot be excluded by law or affects your mandatory consumer rights.
+
+6. USER RESPONSIBILITY
+You are responsible for the lawful use of the app, your Tesla account and the authorizations you grant. You declare that you will only link and monitor vehicles that you own or for which you have the owner's express authorization. Using it to monitor other people's vehicles without authorization is prohibited.
+
+7. ACCEPTANCE
+Acceptance of this disclaimer is a condition for using SentryAlert. If you do not agree, do not link your account or use the application.
 """.trim()

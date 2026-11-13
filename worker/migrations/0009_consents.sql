@@ -17,7 +17,10 @@ CREATE TABLE IF NOT EXISTS sentry_consents (
   legal_text TEXT NOT NULL,
   text_sha256 TEXT NOT NULL,
   record_sha256 TEXT NOT NULL,
-  withdrawn_at INTEGER
+  withdrawn_at INTEGER,
+  disclaimer_version TEXT,
+  disclaimer_text TEXT,
+  disclaimer_sha256 TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_consents_device ON sentry_consents (device_id);
 CREATE INDEX IF NOT EXISTS idx_consents_time ON sentry_consents (accepted_at);

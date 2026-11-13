@@ -25,8 +25,9 @@ import java.util.TimeZone
  * and the Tesla vehicle data), who processes it and why. Nothing is collected silently.
  */
 object Consent {
-    /** Bump this (and the texts) whenever the policy changes materially. */
+    /** Bump these (and the texts) whenever the policy or disclaimer changes materially. */
     const val LEGAL_VERSION = "1.0"
+    const val DISCLAIMER_VERSION = "1.0"
     const val LEGAL_DATE = "2026-11-13"
 
     /** Normalised UI language: es / ca / en (fallback en). */
@@ -67,11 +68,15 @@ object Consent {
         val language = lang()
         val text = legalText(language)
         val hash = sha256(text)
+        val disclaimer = disclaimerText(language)
+        val disclaimerHash = sha256(disclaimer)
         val localTime = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date())
         val tz = TimeZone.getDefault().id
         val payload = JSONObject()
             .put("text", text).put("text_sha256", hash)
             .put("legal_version", LEGAL_VERSION).put("language", language)
+            .put("disclaimer_text", disclaimer).put("disclaimer_sha256", disclaimerHash)
+            .put("disclaimer_version", DISCLAIMER_VERSION)
             .put("local_time", localTime).put("tz", tz)
 
         val result = DeviceAuth.postConsent(context, payload)
@@ -86,6 +91,8 @@ object Consent {
             .put("local_time", localTime).put("tz", tz)
             .put("legal_version", LEGAL_VERSION).put("language", language)
             .put("text", text).put("text_sha256", hash)
+            .put("disclaimer_version", DISCLAIMER_VERSION)
+            .put("disclaimer_text", disclaimer).put("disclaimer_sha256", disclaimerHash)
             .put("record_sha256", result?.optString("record_sha256") ?: "")
             .put("synced", result != null))
         return consentId
@@ -129,15 +136,22 @@ object Consent {
         field(s.fWhenUtc, SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(rec.optLong("accepted_at") * 1000)))
         field(s.fWhenLocal, rec.optString("local_time") + "  (" + rec.optString("tz") + ")")
         field(s.fVersion, "v" + rec.optString("legal_version") + "  ·  " + LEGAL_DATE)
+        if (rec.optString("disclaimer_version").isNotBlank()) field(s.fDisclaimerVersion, "v" + rec.optString("disclaimer_version") + "  ·  " + LEGAL_DATE)
         field(s.fLanguage, LANG_NAMES[rec.optString("language")] ?: rec.optString("language"))
         field(s.fHashText, rec.optString("text_sha256"))
+        if (rec.optString("disclaimer_sha256").isNotBlank()) field("SHA-256 " + s.pdfDisclaimerHeader.lowercase(), rec.optString("disclaimer_sha256"))
         if (rec.optString("record_sha256").isNotBlank()) field(s.fHashRecord, rec.optString("record_sha256"))
 
-        y += 8f; line("— — —", label); y += 8f
-        line(s.pdfTextHeader, title); y += 6f
-        for (para in legalText(rec.optString("language", lang())).split("\n")) {
-            if (para.isBlank()) { y += 6f } else line(para, if (para.length < 60 && para == para.uppercase()) value else body, 3f)
+        val recLang = rec.optString("language", lang())
+        fun section(header: String, documentText: String) {
+            y += 8f; line("— — —", label); y += 8f
+            line(header, title); y += 6f
+            for (para in documentText.split("\n")) {
+                if (para.isBlank()) { y += 6f } else line(para, if (para.length < 60 && para == para.uppercase()) value else body, 3f)
+            }
         }
+        section(s.pdfTextHeader, rec.optString("text").ifBlank { legalText(recLang) })
+        section(s.pdfDisclaimerHeader, rec.optString("disclaimer_text").ifBlank { disclaimerText(recLang) })
         y += 10f; line(s.pdfFooter, label)
 
         doc.finishPage(page)

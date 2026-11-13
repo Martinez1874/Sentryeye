@@ -143,6 +143,10 @@ class Store(context: Context) {
     var paint: String
         get() = prefs.getString("paint", "red")!!
         set(v) = prefs.edit().putString("paint", v).apply()
+    /** Custom ARGB colour used when paint == "custom". */
+    var paintColor: Int
+        get() = prefs.getInt("paint_color", 0xFFC8102E.toInt())
+        set(v) = prefs.edit().putInt("paint_color", v).apply()
     var theme: String
         get() = prefs.getString("theme", "dark")!!
         set(v) = prefs.edit().putString("theme", v).apply()

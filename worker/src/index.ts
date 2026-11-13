@@ -416,15 +416,24 @@ const CONSENT_TABLE_SQL =
      accepted_at INTEGER NOT NULL, local_time TEXT, tz TEXT,
      ip TEXT, country TEXT, city TEXT, os TEXT, model TEXT, app_version TEXT,
      legal_version TEXT NOT NULL, language TEXT, legal_text TEXT NOT NULL,
-     text_sha256 TEXT NOT NULL, record_sha256 TEXT NOT NULL, withdrawn_at INTEGER
+     text_sha256 TEXT NOT NULL, record_sha256 TEXT NOT NULL, withdrawn_at INTEGER,
+     disclaimer_version TEXT, disclaimer_text TEXT, disclaimer_sha256 TEXT
    )`;
+
+/** Ensures the table exists and has the disclaimer columns (for DBs created before v1.0.0). */
+async function ensureConsentTable(env: Env): Promise<void> {
+  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  for (const col of ["disclaimer_version TEXT", "disclaimer_text TEXT", "disclaimer_sha256 TEXT"]) {
+    await env.DB.prepare(`ALTER TABLE sentry_consents ADD COLUMN ${col}`).run().catch(() => {});
+  }
+}
 
 /** Canonical fingerprint of the whole record, so any later edit is detectable. */
 async function consentRecordHash(r: Record<string, unknown>): Promise<string> {
   const canonical = [
     r.consent_id, r.device_id, r.action, r.accepted_at, r.local_time, r.tz,
     r.ip, r.country, r.city, r.os, r.model, r.app_version,
-    r.legal_version, r.language, r.text_sha256,
+    r.legal_version, r.language, r.text_sha256, r.disclaimer_version, r.disclaimer_sha256,
   ].map(v => String(v ?? "")).join("\u0001");
   return sha256Hex(canonical);
 }
@@ -443,8 +452,14 @@ async function handleConsentAccept(request: Request, env: Env): Promise<Response
   if (typeof body.text_sha256 === "string" && body.text_sha256 !== textHash) {
     return json({ error: "integrity_mismatch" }, 422);
   }
+  const disclaimer = typeof body.disclaimer_text === "string" ? body.disclaimer_text : "";
+  const disclaimerVersion = typeof body.disclaimer_version === "string" ? body.disclaimer_version : null;
+  const disclaimerHash = disclaimer ? await sha256Hex(disclaimer) : null;
+  if (disclaimer && typeof body.disclaimer_sha256 === "string" && body.disclaimer_sha256 !== disclaimerHash) {
+    return json({ error: "integrity_mismatch" }, 422);
+  }
 
-  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  await ensureConsentTable(env);
   const cf = (request as unknown as { cf?: Record<string, unknown> }).cf ?? {};
   const agent = parseAppAgent(request.headers.get("user-agent") || "");
   const now = Math.floor(Date.now() / 1000);
@@ -457,18 +472,20 @@ async function handleConsentAccept(request: Request, env: Env): Promise<Response
     city: typeof cf.city === "string" ? cf.city : null,
     os: agent.os, model: agent.model, app_version: agent.app,
     legal_version: version, language: typeof body.language === "string" ? body.language.slice(0, 8) : null,
-    text_sha256: textHash,
+    text_sha256: textHash, disclaimer_version: disclaimerVersion, disclaimer_sha256: disclaimerHash,
   };
   record.record_sha256 = await consentRecordHash(record);
   await env.DB.prepare(
     `INSERT INTO sentry_consents
        (consent_id, device_id, action, accepted_at, local_time, tz, ip, country, city, os, model, app_version,
-        legal_version, language, legal_text, text_sha256, record_sha256, withdrawn_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)`,
+        legal_version, language, legal_text, text_sha256, record_sha256, withdrawn_at,
+        disclaimer_version, disclaimer_text, disclaimer_sha256)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?)`,
   ).bind(
     record.consent_id, record.device_id, record.action, record.accepted_at, record.local_time, record.tz,
     record.ip, record.country, record.city, record.os, record.model, record.app_version,
     record.legal_version, record.language, text, record.text_sha256, record.record_sha256,
+    disclaimerVersion, disclaimer || null, disclaimerHash,
   ).run();
   return json({ ok: true, consent_id: record.consent_id, accepted_at: now, record_sha256: record.record_sha256 }, 201);
 }
@@ -1042,8 +1059,8 @@ async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones" | "co
   if (kind === "consentimientos") {
     const rows = await panelConsents(env);
     body = csv([
-      ["Identificador de aceptación", "Cuenta/dispositivo", "Vehículo (VIN)", "Fecha y hora UTC", "Hora local", "Zona horaria", "IP", "Ciudad", "País", "Dispositivo", "Sistema", "App", "Idioma", "Versión legal", "Acción", "Huella SHA-256 texto", "Huella SHA-256 registro", "Retirada (UTC)"],
-      ...rows.map(c => [c.consent_id, c.device_id, c.vin ? `…${String(c.vin).slice(-6)}` : "", new Date(c.accepted_at * 1000).toISOString(), c.local_time, c.tz, c.ip, c.city, c.country, c.model, c.os, c.app_version, LANG_NAME[String(c.language)] ?? c.language, c.legal_version, "Aceptación expresa", c.text_sha256, c.record_sha256, c.withdrawn_at ? new Date(c.withdrawn_at * 1000).toISOString() : ""]),
+      ["Identificador de aceptación", "Cuenta/dispositivo", "Vehículo (VIN)", "Fecha y hora UTC", "Hora local", "Zona horaria", "IP", "Ciudad", "País", "Dispositivo", "Sistema", "App", "Idioma", "Versión política", "Versión descargo", "Acción", "SHA-256 política", "SHA-256 descargo", "SHA-256 registro", "Retirada (UTC)"],
+      ...rows.map(c => [c.consent_id, c.device_id, c.vin ? `…${String(c.vin).slice(-6)}` : "", new Date(c.accepted_at * 1000).toISOString(), c.local_time, c.tz, c.ip, c.city, c.country, c.model, c.os, c.app_version, LANG_NAME[String(c.language)] ?? c.language, c.legal_version, c.disclaimer_version ?? "", "Aceptación expresa", c.text_sha256, c.disclaimer_sha256 ?? "", c.record_sha256, c.withdrawn_at ? new Date(c.withdrawn_at * 1000).toISOString() : ""]),
     ]);
   } else if (kind === "usuarios") {
     const devices = await panelDevices(env, now);
@@ -1071,11 +1088,11 @@ async function handlePanelExport(env: Env, kind: "usuarios" | "conexiones" | "co
 }
 
 async function panelConsents(env: Env): Promise<Record<string, any>[]> {
-  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  await ensureConsentTable(env);
   return (await env.DB.prepare(
     `SELECT c.consent_id, c.device_id, c.accepted_at, c.local_time, c.tz, c.ip, c.country, c.city,
             c.os, c.model, c.app_version, c.legal_version, c.language, c.text_sha256, c.record_sha256,
-            c.withdrawn_at, v.vin
+            c.withdrawn_at, c.disclaimer_version, c.disclaimer_sha256, v.vin
        FROM sentry_consents c
        LEFT JOIN sentry_device_vins v ON v.device_id = c.device_id
       ORDER BY c.accepted_at DESC LIMIT 1000`,
@@ -1084,51 +1101,168 @@ async function panelConsents(env: Env): Promise<Record<string, any>[]> {
 
 const LANG_NAME: Record<string, string> = { es: "Español", ca: "Català", en: "English" };
 
-/** Detailed per-consent certificate (one file), human-readable plain text. */
+// ---------- Minimal PDF writer (Helvetica, WinAnsi, multi-page) ----------
+
+const WINANSI_HIGH: Record<string, number> = {
+  "€": 128, "‚": 130, "ƒ": 131, "„": 132, "…": 133, "†": 134, "‡": 135,
+  "ˆ": 136, "‰": 137, "Š": 138, "‹": 139, "Œ": 140, "Ž": 142, "‘": 145,
+  "’": 146, "“": 147, "”": 148, "•": 149, "–": 150, "—": 151, "™": 153,
+  "š": 154, "›": 155, "œ": 156, "ž": 158, "Ÿ": 159,
+};
+function pdfLiteral(s: string): string {
+  let o = "";
+  for (const ch of s) {
+    const code = ch.codePointAt(0)!;
+    let b: number;
+    if (code === 9) b = 32;
+    else if (code < 128) b = code;
+    else if (WINANSI_HIGH[ch] !== undefined) b = WINANSI_HIGH[ch];
+    else if (code <= 255) b = code;
+    else b = 63;
+    if (b === 40 || b === 41 || b === 92) o += "\\" + String.fromCharCode(b);
+    else if (b < 32 || b > 126) o += "\\" + b.toString(8).padStart(3, "0");
+    else o += String.fromCharCode(b);
+  }
+  return o;
+}
+// Approximate Helvetica advance so wrapping never overflows the page.
+function helvWidth(s: string, size: number): number {
+  let w = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    w += (c === 32 ? 0.30 : "iljtfr.,:;'!|".includes(ch) ? 0.30 : "mwMW@".includes(ch) ? 0.90 : "ABCDEFGHKNPRSTUVXYZ0123456789".includes(ch) ? 0.68 : 0.54);
+  }
+  return w * size;
+}
+function wrapPdf(text: string, size: number, maxW: number): string[] {
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    if (raw === "") { out.push(""); continue; }
+    let line = "";
+    for (const word of raw.split(" ")) {
+      const cand = line ? line + " " + word : word;
+      if (helvWidth(cand, size) <= maxW) { line = cand; continue; }
+      if (line) out.push(line);
+      if (helvWidth(word, size) <= maxW) { line = word; continue; }
+      let chunk = "";
+      for (const ch of word) {
+        if (helvWidth(chunk + ch, size) <= maxW) chunk += ch;
+        else { out.push(chunk); chunk = ch; }
+      }
+      line = chunk;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+interface PdfItem { text: string; size: number; bold: boolean; gapAfter: number; }
+/** Lays items into A4 pages and returns the PDF bytes as a (Latin-1/ASCII) string. */
+function buildPdf(items: PdfItem[]): string {
+  const W = 595, H = 842, M = 48, maxW = W - M * 2;
+  const pages: string[] = [];
+  let content = "", y = H - M;
+  const flush = () => { pages.push(content); content = ""; y = H - M; };
+  for (const it of items) {
+    const leading = it.size + 3;
+    const lines = wrapPdf(it.text, it.size, maxW);
+    for (const ln of lines) {
+      if (y - leading < M) flush();
+      if (ln !== "") {
+        content += `BT /F${it.bold ? 2 : 1} ${it.size} Tf 1 0 0 1 ${M} ${y.toFixed(1)} Tm (${pdfLiteral(ln)}) Tj ET\n`;
+      }
+      y -= leading;
+    }
+    y -= it.gapAfter;
+  }
+  flush();
+
+  const objects: string[] = [];
+  const fontObjNums = { reg: 0, bold: 0 };
+  // Object numbering: 1 Catalog, 2 Pages, 3 Font reg, 4 Font bold, then per page: content + page.
+  objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+  fontObjNums.reg = 3; fontObjNums.bold = 4;
+  objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  let next = 5;
+  const pageObjNums: number[] = [];
+  for (const pageContent of pages) {
+    const contentNum = next++;
+    const pageNum = next++;
+    objects[contentNum] = `<< /Length ${pageContent.length} >>\nstream\n${pageContent}endstream`;
+    objects[pageNum] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${fontObjNums.reg} 0 R /F2 ${fontObjNums.bold} 0 R >> >> /Contents ${contentNum} 0 R >>`;
+    pageObjNums.push(pageNum);
+  }
+  objects[2] = `<< /Type /Pages /Count ${pageObjNums.length} /Kids [${pageObjNums.map(n => `${n} 0 R`).join(" ")}] >>`;
+
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (let i = 1; i < next; i++) {
+    offsets[i] = pdf.length;
+    pdf += `${i} 0 obj\n${objects[i]}\nendobj\n`;
+  }
+  const xrefPos = pdf.length;
+  pdf += `xref\n0 ${next}\n0000000000 65535 f \n`;
+  for (let i = 1; i < next; i++) pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${next} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+  return pdf;
+}
+
+/** Detailed per-consent certificate as a PDF, including both accepted documents. */
 async function handleConsentCertificate(env: Env, consentId: string): Promise<Response> {
   if (!/^[0-9a-f-]{36}$/.test(consentId)) return panelPage("Panel", `<main><p class="err">Identificador no válido.</p><a class="btn" href="/panel">Volver</a></main>`, 400);
-  await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  await ensureConsentTable(env);
   const c = await env.DB.prepare(
     `SELECT c.*, v.vin FROM sentry_consents c LEFT JOIN sentry_device_vins v ON v.device_id = c.device_id WHERE c.consent_id = ?`,
   ).bind(consentId).first<Record<string, any>>();
   if (!c) return panelPage("Panel", `<main><p class="err">Consentimiento no encontrado.</p><a class="btn" href="/panel">Volver</a></main>`, 404);
   const recomputed = await consentRecordHash(c);
   const textOk = (await sha256Hex(String(c.legal_text))) === c.text_sha256;
+  const discOk = !c.disclaimer_text || (await sha256Hex(String(c.disclaimer_text))) === c.disclaimer_sha256;
   const recordOk = recomputed === c.record_sha256;
-  const lines = [
-    "SENTRYALERT — CERTIFICADO DE CONSENTIMIENTO (RGPD / LOPDGDD)",
-    "============================================================",
-    "",
-    `Identificador de aceptación : ${c.consent_id}`,
-    `Acción                      : ${c.action === "accept" ? "Aceptación expresa (botón «He leído y acepto»)" : c.action}`,
-    `Cuenta / dispositivo        : ${c.device_id}`,
-    c.vin ? `Vehículo vinculado (VIN)    : …${String(c.vin).slice(-6)}` : `Vehículo vinculado (VIN)    : (sin vincular en el momento del registro)`,
-    `Fecha y hora (UTC)          : ${new Date(c.accepted_at * 1000).toISOString()}`,
-    `Fecha y hora (hora local)   : ${c.local_time ?? "—"}${c.tz ? ` (${c.tz})` : ""}`,
-    `Fecha y hora (hora Madrid)  : ${fmt(c.accepted_at)}`,
-    `Datos técnicos de conexión  : IP ${c.ip ?? "—"}${(c.city || c.country) ? ` · ${[c.city, c.country].filter(Boolean).join(", ")}` : ""}`,
-    `Dispositivo                 : ${[c.model, c.os].filter(Boolean).join(" · ") || "—"} · app ${c.app_version ?? "—"}`,
-    `Idioma mostrado             : ${LANG_NAME[String(c.language)] ?? c.language ?? "—"}`,
-    `Versión del texto legal     : ${c.legal_version}`,
-    `Huella SHA-256 del texto    : ${c.text_sha256}`,
-    `Huella SHA-256 del registro : ${c.record_sha256}`,
-    `Retirada del consentimiento : ${c.withdrawn_at ? `${new Date(c.withdrawn_at * 1000).toISOString()} (UTC)` : "No retirado"}`,
-    "",
-    `Verificación de integridad  : texto ${textOk ? "OK ✔" : "ALTERADO ✗"} · registro ${recordOk ? "OK ✔" : "ALTERADO ✗"}`,
-    "",
-    "------------------------------------------------------------",
-    "TEXTO EXACTO ACEPTADO POR EL USUARIO:",
-    "------------------------------------------------------------",
-    "",
-    String(c.legal_text),
-    "",
-    "------------------------------------------------------------",
-    `Documento generado el ${fmt(Math.floor(Date.now() / 1000))} (hora de Madrid).`,
-  ];
-  return new Response("﻿" + lines.join("\r\n") + "\r\n", {
+
+  const items: PdfItem[] = [];
+  const h1 = (t: string) => items.push({ text: t, size: 15, bold: true, gapAfter: 6 });
+  const h2 = (t: string) => items.push({ text: t, size: 13, bold: true, gapAfter: 5 });
+  const field = (l: string, v: string) => { items.push({ text: l, size: 9, bold: false, gapAfter: 1 }); items.push({ text: v, size: 11, bold: false, gapAfter: 5 }); };
+  const body = (t: string) => { for (const p of t.split("\n")) { if (p === "") items.push({ text: "", size: 10, bold: false, gapAfter: 3 }); else items.push({ text: p, size: 10, bold: p.length < 60 && p === p.toUpperCase(), gapAfter: 3 }); } };
+  const rule = () => items.push({ text: "────────────────────────────────────────────", size: 8, bold: false, gapAfter: 8 });
+
+  h1("SentryAlert");
+  h1("Certificado de consentimiento (RGPD / LOPDGDD)");
+  body("Este documento acredita la aceptación expresa de la política de privacidad y del descargo de responsabilidad de SentryAlert.");
+  items.push({ text: "", size: 6, bold: false, gapAfter: 4 });
+  field("Identificador de aceptación", String(c.consent_id));
+  field("Acción", c.action === "accept" ? "Aceptación expresa (botón «He leído y acepto»)" : String(c.action));
+  field("Cuenta / dispositivo", String(c.device_id));
+  field("Vehículo vinculado (VIN)", c.vin ? `…${String(c.vin).slice(-6)}` : "(sin vincular en el momento del registro)");
+  field("Fecha y hora (UTC)", new Date(c.accepted_at * 1000).toISOString());
+  field("Fecha y hora (hora local)", `${c.local_time ?? "—"}${c.tz ? ` (${c.tz})` : ""}`);
+  field("Datos técnicos de conexión", `IP ${c.ip ?? "—"}${(c.city || c.country) ? ` · ${[c.city, c.country].filter(Boolean).join(", ")}` : ""}`);
+  field("Dispositivo", `${[c.model, c.os].filter(Boolean).join(" · ") || "—"} · app ${c.app_version ?? "—"}`);
+  field("Idioma mostrado", LANG_NAME[String(c.language)] ?? String(c.language ?? "—"));
+  field("Versión de la política", `v${c.legal_version}`);
+  if (c.disclaimer_version) field("Versión del descargo", `v${c.disclaimer_version}`);
+  field("Huella SHA-256 de la política", String(c.text_sha256));
+  if (c.disclaimer_sha256) field("Huella SHA-256 del descargo", String(c.disclaimer_sha256));
+  field("Huella SHA-256 del registro", String(c.record_sha256));
+  field("Retirada del consentimiento", c.withdrawn_at ? `${new Date(c.withdrawn_at * 1000).toISOString()} (UTC)` : "No retirado");
+  field("Verificación de integridad", `política ${textOk ? "OK" : "ALTERADA"} · descargo ${discOk ? "OK" : "ALTERADO"} · registro ${recordOk ? "OK" : "ALTERADO"}`);
+
+  rule();
+  h2("Política de privacidad aceptada");
+  body(String(c.legal_text ?? ""));
+  if (c.disclaimer_text) { rule(); h2("Descargo de responsabilidad aceptado"); body(String(c.disclaimer_text)); }
+  rule();
+  body(`SentryAlert · Documento generado el ${fmt(Math.floor(Date.now() / 1000))} (hora de Madrid).`);
+
+  const pdf = buildPdf(items);
+  const bytes = new Uint8Array(pdf.length);
+  for (let i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 0xff;
+  return new Response(bytes, {
     headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "content-disposition": `attachment; filename="consentimiento-${consentId.slice(0, 8)}.txt"`,
+      "content-type": "application/pdf",
+      "content-disposition": `attachment; filename="consentimiento-${consentId.slice(0, 8)}.pdf"`,
       "cache-control": "no-store",
     },
   });
@@ -1214,7 +1348,7 @@ async function handlePanel(env: Env): Promise<Response> {
 <td>${esc(LANG_NAME[String(c.language)] ?? c.language ?? "—")}</td><td class="mono">v${esc(c.legal_version)}</td>
 <td class="mono" title="${esc(c.record_sha256)}">${esc(String(c.record_sha256).slice(0, 10))}…</td>
 <td>${c.withdrawn_at ? `<span class="warn">${fmt(c.withdrawn_at)}</span>` : '<span class="ok">Vigente</span>'}</td>
-<td><a class="btn" href="/panel/export/consentimiento.txt?id=${esc(c.consent_id)}" title="Descargar este consentimiento">⬇</a></td>
+<td><a class="btn" href="/panel/export/consentimiento.pdf?id=${esc(c.consent_id)}" title="Descargar este consentimiento">⬇</a></td>
 </tr>`).join("");
 
   return panelPage("SentryAlert · Panel", `<header><div class="brand">Sentry<b>Alert</b> · Panel interno</div>
@@ -1234,7 +1368,7 @@ async function handlePanel(env: Env): Promise<Response> {
 <h2 id="consentimientos" style="display:flex;justify-content:space-between;align-items:center">Consentimientos (RGPD)
 <a class="btn" href="/panel/export/consentimientos.csv">⬇ Descargar todos (CSV)</a></h2>
 <div class="wrap"><table><tr><th>ID aceptación</th><th>Fecha y hora</th><th>Cuenta</th><th>Coche</th><th>IP</th><th>Ubicación (IP)</th><th>Dispositivo</th><th>Idioma</th><th>Versión</th><th>Huella registro</th><th>Estado</th><th>Descargar</th></tr>${consentRows || '<tr><td colspan="12" class="muted">Aún no se ha registrado ningún consentimiento.</td></tr>'}</table></div>
-<p class="muted">Cada fila es la evidencia de una aceptación expresa de la política de privacidad. «Huella registro» es el SHA-256 que permite detectar cualquier alteración. Descarga uno a uno (⬇) con el texto exacto aceptado, o todos juntos en CSV.</p>
+<p class="muted">Cada fila es la evidencia de una aceptación expresa de la política de privacidad. «Huella registro» es el SHA-256 que permite detectar cualquier alteración. Descarga uno a uno (⬇) el certificado PDF con la política y el descargo de responsabilidad aceptados, o todos juntos en CSV.</p>
 <h2>Tesla · clave de la app</h2>
 <div class="wrap" style="padding:14px 16px">
 <p>Clave pública publicada en <span class="mono">https://${esc(partner.domain)}${PUBLIC_KEY_PATH}</span>:
@@ -1341,7 +1475,7 @@ export default {
         if (url.pathname === "/panel/export/usuarios.csv") return await handlePanelExport(env, "usuarios");
         if (url.pathname === "/panel/export/conexiones.csv") return await handlePanelExport(env, "conexiones");
         if (url.pathname === "/panel/export/consentimientos.csv") return await handlePanelExport(env, "consentimientos");
-        if (url.pathname === "/panel/export/consentimiento.txt") return await handleConsentCertificate(env, url.searchParams.get("id") || "");
+        if (url.pathname === "/panel/export/consentimiento.pdf") return await handleConsentCertificate(env, url.searchParams.get("id") || "");
         return await handlePanel(env);
       }
       if (request.method === "GET" && url.pathname === "/health") {
