@@ -608,6 +608,35 @@ private fun TyreCard(s: VehicleSummary?) {
     }
 }
 
+private fun chargeText(s: VehicleSummary?): Pair<String, String> = when (s?.chargingState) {
+    null -> (if (s == null) "--" else "Sin carga") to (if (s == null) "Sin datos" else "En reposo")
+    "Charging", "Starting" -> "Cargando" to (s.minutesToFull?.takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min restantes" else "$m min restantes" } ?: "Hasta ${s.chargeLimit ?: 100} %")
+    "Complete" -> "Carga completa" to "Límite ${s.chargeLimit ?: 100} %"
+    "Stopped" -> "Carga detenida" to "Cable conectado"
+    else -> "Sin carga" to "En reposo"
+}
+
+private fun issueOf(s: VehicleSummary?, lowBattery: Int): String? = when {
+    s == null -> null
+    s.doorsOpen == true -> "Puerta abierta"
+    s.trunkOpen == true || s.frunkOpen == true -> "Maletero abierto"
+    s.windowsOpen == true -> "Ventanilla abierta"
+    s.locked == false && (s.shiftState == null || s.shiftState == "P") -> "Sin bloquear"
+    (s.batteryLevel ?: 100) < lowBattery -> "Batería baja"
+    else -> null
+}
+
+@Composable
+private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String, subtitle: String) {
+    val pal = LocalPal.current
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
+        icon()
+        Spacer(Modifier.height(10.dp))
+        Text(title, color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 // ---------- 3. Alertas ----------
 
 @Composable
