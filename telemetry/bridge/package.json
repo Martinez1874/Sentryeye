@@ -1,0 +1,7 @@
+{
+  "name": "centryalert-bridge",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "dependencies": { "mqtt": "5.10.1" }
+}

@@ -34,6 +34,8 @@ data class VehicleSummary(
     val tpmsRl: Double? = null,
     val tpmsRr: Double? = null,
     val tpmsWarning: List<String> = emptyList(),
+    /** True when the values come from Fleet Telemetry (real time). */
+    val telemetry: Boolean = false,
 ) {
     val isCharging get() = chargingState == "Charging" || chargingState == "Starting"
 
@@ -52,6 +54,7 @@ data class VehicleSummary(
         put("tpms_fl", tpmsFl ?: JSONObject.NULL); put("tpms_fr", tpmsFr ?: JSONObject.NULL)
         put("tpms_rl", tpmsRl ?: JSONObject.NULL); put("tpms_rr", tpmsRr ?: JSONObject.NULL)
         put("tpms_warning", JSONArray(tpmsWarning))
+        put("telemetry", telemetry)
     }
 
     companion object {
@@ -72,6 +75,7 @@ data class VehicleSummary(
             shiftState = o.str("shift_state"), latitude = o.dbl("latitude"), longitude = o.dbl("longitude"),
             tpmsFl = o.dbl("tpms_fl"), tpmsFr = o.dbl("tpms_fr"), tpmsRl = o.dbl("tpms_rl"), tpmsRr = o.dbl("tpms_rr"),
             tpmsWarning = o.optJSONArray("tpms_warning")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+            telemetry = o.optBoolean("telemetry", false),
         )
     }
 }
@@ -83,8 +87,8 @@ enum class EventKind(val category: EventCategory, val label: String, val availab
     UNLOCKED(EventCategory.SECURITY, "Vehículo desbloqueado"),
     SENTRY_ON(EventCategory.SECURITY, "Modo Centinela activado"),
     SENTRY_OFF(EventCategory.SECURITY, "Modo Centinela desactivado"),
-    MOTION(EventCategory.SECURITY, "Movimiento detectado", available = false),
-    ALARM(EventCategory.SECURITY, "Alarma de seguridad", available = false),
+    MOTION(EventCategory.SECURITY, "Movimiento detectado"),
+    ALARM(EventCategory.SECURITY, "Alarma de seguridad"),
     LOW_BATTERY(EventCategory.BATTERY, "Batería baja"),
 }
 

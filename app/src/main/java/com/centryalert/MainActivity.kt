@@ -226,6 +226,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
             linked = true
             goTo("Inicio")
             SyncWorker.schedule(context)
+            Push.register(context)
             askNotificationPermission()
             Toast.makeText(context, "Cuenta Tesla vinculada. Conectando con tu vehículo…", Toast.LENGTH_SHORT).show()
             refresh(force = true)
@@ -237,8 +238,17 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
     LaunchedEffect(requestedTab) { requestedTab?.let { if (it in Tabs) goTo(it); onTabHandled() } }
     LaunchedEffect(Unit) {
-        if (linked) { SyncWorker.schedule(context); refresh(force = false) }
-        while (true) { delay(30_000); now = System.currentTimeMillis() }
+        if (linked) { SyncWorker.schedule(context); Push.register(context); refresh(force = false) }
+        while (true) {
+            delay(15_000)
+            now = System.currentTimeMillis()
+            // Real-time pushes update the store in the background: reflect them on screen.
+            if (linked && !refreshing) {
+                store.snapshot?.let { if (it != summary) summary = it }
+                store.events.let { if (it != events) events = it }
+                if (store.lastSync != lastSync) lastSync = store.lastSync
+            }
+        }
     }
 
     val pal = when (theme) { "light" -> LightPalette; "auto" -> if (isSystemInDarkTheme()) DarkPalette else LightPalette; else -> DarkPalette }
@@ -506,7 +516,11 @@ private fun HomeScreen(
                                 else -> s.state to pal.muted
                             }
                             val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp * 1000 else null } ?: lastSync
-                            Text(status + if (s != null && ref > 0) " · ${relative(ref, now)}" else "", color = color, fontSize = 13.sp, maxLines = 1)
+                            Text(
+                                status + (if (s?.telemetry == true) " · Tiempo real" else "") +
+                                    if (s != null && ref > 0 && s.telemetry != true) " · ${relative(ref, now)}" else "",
+                                color = color, fontSize = 13.sp, maxLines = 1,
+                            )
                         }
                     }
                     Spacer(Modifier.height(10.dp))

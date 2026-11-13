@@ -1,0 +1,77 @@
+# CentryAlert — receptor de Fleet Telemetry para Synology (Container Manager → Proyecto)
+# Carpeta en el NAS: /volume1/docker/centryalert-telemetry
+name: centryalert-telemetry
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: centryalert-mosquitto
+    restart: unless-stopped
+    volumes:
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  fleet-telemetry:
+    image: tesla/fleet-telemetry:v0.10.0
+    container_name: centryalert-fleet-telemetry
+    restart: unless-stopped
+    user: "0:0"            # lee el certificado copiado por DSM (permisos 600)
+    command: ["/fleet-telemetry", "-config=/etc/fleet-telemetry/config.json"]
+    depends_on: [mosquitto]
+    ports:
+      - "${TELEMETRY_PORT:-8443}:443"   # el router redirige el puerto externo al NAS
+    volumes:
+      - ./config/fleet-telemetry.json:/etc/fleet-telemetry/config.json:ro
+      - ./certs:/certs:ro
+
+  tesla-proxy:
+    image: tesla/vehicle-command:0.4.1
+    container_name: centryalert-tesla-proxy
+    restart: unless-stopped
+    user: "0:0"
+    depends_on:
+      proxy-cert:
+        condition: service_completed_successfully
+    environment:
+      TESLA_HTTP_PROXY_TLS_CERT: /config/proxy-tls-cert.pem
+      TESLA_HTTP_PROXY_TLS_KEY: /config/proxy-tls-key.pem
+      TESLA_HTTP_PROXY_HOST: 0.0.0.0
+      TESLA_HTTP_PROXY_PORT: "4443"
+      TESLA_HTTP_PROXY_TIMEOUT: 20s
+      TESLA_KEY_FILE: /keys/private-key.pem
+      TESLA_VERBOSE: "false"
+    volumes:
+      - ./data:/config
+      - ./keys:/keys:ro
+    # Sin "ports": solo es accesible desde el puente, nunca desde Internet.
+
+  proxy-cert:
+    # Genera una única vez el certificado interno (autofirmado) del proxy.
+    image: alpine:3.20
+    container_name: centryalert-proxy-cert
+    restart: "no"
+    volumes:
+      - ./data:/config
+    command: >
+      sh -c "[ -f /config/proxy-tls-cert.pem ] && exit 0;
+             apk add --no-cache openssl >/dev/null &&
+             openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:secp384r1
+               -keyout /config/proxy-tls-key.pem -out /config/proxy-tls-cert.pem
+               -sha256 -days 3650 -subj /CN=tesla-proxy -addext subjectAltName=DNS:tesla-proxy"
+
+  bridge:
+    image: node:22-alpine
+    container_name: centryalert-bridge
+    restart: unless-stopped
+    depends_on: [mosquitto, tesla-proxy]
+    working_dir: /app
+    command: sh -c "npm install --omit=dev --no-audit --no-fund && node bridge.mjs"
+    env_file: .env
+    environment:
+      MQTT_URL: mqtt://mosquitto:1883
+      PROXY_URL: https://tesla-proxy:4443
+      CA_FILE: /certs/ca.pem
+      STATE_FILE: /data/bridge-state.json
+    volumes:
+      - ./bridge:/app
+      - ./certs:/certs:ro
+      - ./data:/data
