@@ -185,6 +185,40 @@ object DeviceAuth {
         }
     }
 
+    /** Alerts stored on the server that this phone has not shown yet (oldest first). */
+    fun fetchPendingEvents(context: Context): org.json.JSONArray {
+        val token = readToken(context) ?: return org.json.JSONArray()
+        val connection = request("$API/v1/events/pending", "GET", token)
+        return try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) JSONObject(body).optJSONArray("events") ?: org.json.JSONArray() else org.json.JSONArray()
+        } catch (_: Exception) {
+            org.json.JSONArray()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Confirms the given alerts as delivered so the server stops re-sending them. */
+    fun ackEvents(context: Context, eventIds: List<String>) {
+        if (eventIds.isEmpty()) return
+        val token = readToken(context) ?: return
+        val connection = request("$API/v1/events/ack", "POST", token).apply {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val payload = JSONObject().put("event_ids", org.json.JSONArray(eventIds))
+            connection.outputStream.use { it.write(payload.toString().toByteArray()) }
+            connection.responseCode
+        } catch (_: Exception) {
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun unlinkTesla(context: Context) {
         val token = readToken(context) ?: return
         val connection = request("$API/v1/tesla/unlink", "POST", token).apply {

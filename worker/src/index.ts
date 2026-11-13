@@ -764,19 +764,69 @@ async function handleTelemetryIngest(request: Request, env: Env): Promise<Respon
   const tokens = await env.DB.prepare(
     "SELECT p.device_id, p.fcm_token FROM sentry_device_vins d JOIN sentry_push_tokens p ON p.device_id = d.device_id WHERE d.vin = ?",
   ).bind(vin).all<{ device_id: string; fcm_token: string }>();
+  if (events.length) await ensurePendingTable(env);
   let sent = 0;
   for (const target of tokens.results ?? []) {
     for (const event of events) {
+      const time = Math.floor(Number(event.time) || Date.now());
+      const eventId = `${event.kind}:${time}`;
+      // Store the alert in the device's outbox so it survives even if the phone is offline
+      // beyond the push TTL; the app drains it (in order, with time and type) when it reconnects.
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO sentry_pending_events (device_id, event_id, kind, title, description, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      ).bind(target.device_id, eventId, String(event.kind), String(event.title), String(event.description), time).run();
       if (await sendPush(env, target, {
-        type: "event", kind: String(event.kind), title: String(event.title), description: String(event.description),
-        time: String(Math.floor(Number(event.time) || Date.now())),
+        type: "event", event_id: eventId, kind: String(event.kind), title: String(event.title),
+        description: String(event.description), time: String(time),
       }, true)) sent++;
     }
     if (Object.keys(state).length) {
       await sendPush(env, target, { type: "state", state: JSON.stringify(state), time: String(Date.now()) }, false);
     }
   }
+  if (events.length && Math.random() < 0.05) {
+    // Housekeeping: drop delivered-and-old entries so the outbox can't grow without bound.
+    await env.DB.prepare("DELETE FROM sentry_pending_events WHERE occurred_at < ?").bind(Date.now() - 14 * 86400_000).run();
+  }
   return json({ ok: true, devices: tokens.results?.length ?? 0, events_sent: sent });
+}
+
+const PENDING_TABLE_SQL =
+  `CREATE TABLE IF NOT EXISTS sentry_pending_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, event_id TEXT NOT NULL,
+     kind TEXT NOT NULL, title TEXT, description TEXT, occurred_at INTEGER NOT NULL,
+     UNIQUE(device_id, event_id)
+   )`;
+async function ensurePendingTable(env: Env): Promise<void> {
+  await env.DB.prepare(PENDING_TABLE_SQL).run();
+}
+
+/** The device's undelivered alerts, oldest first, so the app can show them in order. */
+async function handlePendingEvents(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  await ensurePendingTable(env);
+  const rows = (await env.DB.prepare(
+    `SELECT event_id, kind, title, description, occurred_at FROM sentry_pending_events
+      WHERE device_id = ? ORDER BY occurred_at ASC, id ASC LIMIT 200`,
+  ).bind(deviceId).all<Record<string, any>>()).results ?? [];
+  return json({ events: rows });
+}
+
+/** Marks alerts as delivered once the app has shown them, so they are not repeated. */
+async function handleAckEvents(request: Request, env: Env): Promise<Response> {
+  const deviceId = await authenticateDevice(request, env);
+  if (!deviceId) return json({ error: "device_auth_required" }, 401);
+  const body = await request.json().catch(() => null) as { event_ids?: unknown } | null;
+  const ids = Array.isArray(body?.event_ids) ? body!.event_ids.filter(x => typeof x === "string").slice(0, 500) as string[] : [];
+  if (!ids.length) return json({ ok: true, acked: 0 });
+  await ensurePendingTable(env);
+  const placeholders = ids.map(() => "?").join(",");
+  await env.DB.prepare(
+    `DELETE FROM sentry_pending_events WHERE device_id = ? AND event_id IN (${placeholders})`,
+  ).bind(deviceId, ...ids).run();
+  return json({ ok: true, acked: ids.length });
 }
 
 // FCM HTTP v1 with a service-account JWT (RS256), cached for the life of the isolate.
@@ -821,7 +871,7 @@ async function sendPush(env: Env, target: { device_id: string; fcm_token: string
   const response = await fetch(`https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`, {
     method: "POST",
     headers: { authorization: `Bearer ${auth.value}`, "content-type": "application/json" },
-    body: JSON.stringify({ message: { token: target.fcm_token, data, android: { priority: urgent ? "HIGH" : "NORMAL", ttl: urgent ? "600s" : "3600s" } } }),
+    body: JSON.stringify({ message: { token: target.fcm_token, data, android: { priority: urgent ? "HIGH" : "NORMAL", ttl: urgent ? "86400s" : "3600s" } } }),
   });
   if (response.status === 404 || response.status === 400) {
     const text = await response.text();
@@ -1273,6 +1323,7 @@ async function handleConsentCertificate(env: Env, consentId: string): Promise<Re
 /** Deletes one phone and everything stored for it (Tesla authorization, snapshot, push, history). */
 async function deleteDevice(env: Env, deviceId: string): Promise<void> {
   await env.DB.prepare(CONSENT_TABLE_SQL).run();
+  await ensurePendingTable(env);
   for (const sql of [
     "DELETE FROM sentry_tesla_credentials WHERE owner_id = ?",
     "DELETE FROM sentry_vehicle_snapshots WHERE owner_id = ?",
@@ -1281,6 +1332,7 @@ async function deleteDevice(env: Env, deviceId: string): Promise<void> {
     "DELETE FROM sentry_push_tokens WHERE device_id = ?",
     "DELETE FROM sentry_access_log WHERE device_id = ?",
     "DELETE FROM sentry_consents WHERE device_id = ?",
+    "DELETE FROM sentry_pending_events WHERE device_id = ?",
     "DELETE FROM sentry_devices WHERE device_id = ?",
   ]) await env.DB.prepare(sql).bind(deviceId).run();
   await env.DB.prepare(USAGE_TABLE_SQL).run();
@@ -1517,6 +1569,12 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/consent/mine") {
         return await handleConsentMine(request, env);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/events/pending") {
+        return await handlePendingEvents(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/events/ack") {
+        return await handleAckEvents(request, env);
       }
       if (url.pathname.startsWith("/v1/telemetry/")) {
         if (!isBridge(request, env)) return json({ error: "forbidden" }, 403);

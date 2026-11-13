@@ -50,6 +50,30 @@ object Push {
         if (store.alertEnabled(kind)) Notifier.show(context, event)
     }
 
+    /**
+     * Drains the server outbox: shows any alerts missed while offline, in chronological order,
+     * each with its own time and type, then confirms them so they are not repeated.
+     * Safe to call often; must run off the main thread (does network).
+     */
+    fun drainPending(context: Context) {
+        val pending = runCatching { DeviceAuth.fetchPendingEvents(context) }.getOrNull() ?: return
+        if (pending.length() == 0) return
+        val ids = ArrayList<String>(pending.length())
+        for (i in 0 until pending.length()) {
+            val o = pending.optJSONObject(i) ?: continue
+            val eventId = o.optString("event_id")
+            // handleEvent de-duplicates by kind+time, so alerts already shown via push are skipped.
+            handleEvent(context, mapOf(
+                "kind" to o.optString("kind"),
+                "title" to o.optString("title"),
+                "description" to o.optString("description"),
+                "time" to o.optLong("occurred_at").toString(),
+            ))
+            if (eventId.isNotEmpty()) ids.add(eventId)
+        }
+        runCatching { DeviceAuth.ackEvents(context, ids) }
+    }
+
     /** Applies streamed values (battery, temperatures, tyres…) and checks the low-battery threshold locally. */
     fun handleState(context: Context, data: Map<String, String>) {
         val json = runCatching { JSONObject(data["state"].orEmpty()) }.getOrNull() ?: return

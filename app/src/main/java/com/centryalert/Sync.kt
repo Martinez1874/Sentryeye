@@ -47,6 +47,8 @@ object VehicleSync {
             store.snapshot = current
             store.lastSync = now
             store.linked = true
+            // Show any alerts that piled up on the server while the phone was offline.
+            runCatching { Push.drainPending(context) }
             current
         }
     }
@@ -54,6 +56,8 @@ object VehicleSync {
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
+        // Deliver any alerts missed while offline, even if the Tesla query below fails.
+        withContext(Dispatchers.IO) { runCatching { Push.drainPending(applicationContext) } }
         VehicleSync.run(applicationContext, force = false)
         Result.success()
     } catch (error: DeviceAuth.ApiException) {
