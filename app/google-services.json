@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1066137686136",
+    "project_id": "centryalert",
+    "storage_bucket": "centryalert.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1066137686136:android:cd05a12449d064f2795d8d",
+        "android_client_info": {
+          "package_name": "com.centryalert"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAHrDssTRn5h3mDkkWmVnWwy5PYhrQkIeE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
