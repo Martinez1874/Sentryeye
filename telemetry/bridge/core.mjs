@@ -2,15 +2,17 @@
 
 /** Streaming configuration sent to each vehicle (interval_seconds = maximum frequency; values are sent only on change). */
 export const TELEMETRY_FIELDS = {
+  // Seguridad: al instante, solo cuando cambian (no despiertan el coche por reloj).
   SentryMode: { interval_seconds: 10 },
   Locked: { interval_seconds: 10 },
-  Soc: { interval_seconds: 3600 },
-  InsideTemp: { interval_seconds: 1800 },
-  OutsideTemp: { interval_seconds: 1800 },
-  TpmsPressureFl: { interval_seconds: 3600 },
-  TpmsPressureFr: { interval_seconds: 3600 },
-  TpmsPressureRl: { interval_seconds: 3600 },
-  TpmsPressureRr: { interval_seconds: 3600 },
+  // Periódicos a 10 min mientras el coche está despierto (prueba: si impide dormir, subirlos o quitarlos).
+  Soc: { interval_seconds: 600 },
+  InsideTemp: { interval_seconds: 600 },
+  OutsideTemp: { interval_seconds: 600 },
+  TpmsPressureFl: { interval_seconds: 600 },
+  TpmsPressureFr: { interval_seconds: 600 },
+  TpmsPressureRl: { interval_seconds: 600 },
+  TpmsPressureRr: { interval_seconds: 600 },
 };
 
 const MOTION_COOLDOWN_MS = 60_000;
