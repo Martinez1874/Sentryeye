@@ -30,26 +30,48 @@ object VehicleSync {
     private val mutex = Mutex()
 
     /**
-     * Fetches the latest summary, records new events and notifies the enabled ones.
-     * Shared by the foreground refresh and the background worker.
+     * Trae del servidor el estado del coche, los ajustes compartidos y los avisos nuevos.
+     * Los avisos los detecta SentryEye (en tiempo real con la telemetría); la app los guarda en el historial y
+     * notifica los que el servidor marca para la app (Ajustes → Alertas → columna App).
      */
     suspend fun run(context: Context, force: Boolean): VehicleSummary = mutex.withLock {
         withContext(Dispatchers.IO) {
             val store = Store(context)
             val current = DeviceAuth.fetchSummary(context, force)
-            val previous = store.snapshot
-            val now = System.currentTimeMillis()
-            val events = EventDetector.detect(previous, current, store.lowBattery, now)
-            if (events.isNotEmpty()) {
-                store.events = events + store.events
-                events.filter { store.alertEnabled(it.kind.category) }.forEach { Notifier.show(context, it) }
-            }
+            runCatching { DeviceAuth.fetchSettings(context) }.getOrNull()?.let { store.serverSettingsRaw = it.toString() }
+            serverEvents(context, store)
             store.snapshot = current
-            store.lastSync = now
+            store.lastSync = System.currentTimeMillis()
             store.linked = true
             current
         }
     }
+}
+
+private fun serverEvents(context: Context, store: Store) {
+    val first = store.lastServerEvent < 0
+    val list = runCatching { DeviceAuth.fetchEvents(context, if (first) 0 else store.lastServerEvent) }.getOrNull() ?: return
+    var maxId = maxOf(store.lastServerEvent, 0)
+    val fresh = mutableListOf<Pair<VehicleEvent, Boolean>>()
+    for (i in 0 until list.length()) {
+        val o = list.optJSONObject(i) ?: continue
+        val id = o.optLong("id")
+        if (id > maxId) maxId = id
+        val ev = VehicleEvent(
+            id = id, kind = EventKind.fromServer(o.optString("type"), o.optString("category")),
+            title = o.optString("title", "Aviso de SentryEye"),
+            description = listOf(o.optString("zone"), o.optString("detail")).filter { it.isNotBlank() }.joinToString(" · "),
+            time = (o.optDouble("ts", System.currentTimeMillis() / 1000.0) * 1000).toLong(),
+        )
+        // al vincular se carga el historial del servidor sin volver a notificarlo
+        fresh += ev to (!first && o.optBoolean("notify"))
+    }
+    store.lastServerEvent = maxId
+    if (fresh.isEmpty()) return
+    val known = store.events.map { it.id }.toSet()
+    val add = fresh.filter { it.first.id !in known }
+    store.events = add.map { it.first }.reversed() + store.events
+    add.filter { it.second }.forEach { Notifier.show(context, it.first) }
 }
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -57,13 +79,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         VehicleSync.run(applicationContext, force = false)
         Result.success()
     } catch (error: DeviceAuth.ApiException) {
-        if (error.code == "tesla_reauth_required" || error.code == "tesla_not_linked") Result.failure() else Result.retry()
+        if (error.code == "bad_token" || error.code == "tesla_not_linked") Result.failure() else Result.retry()
     } catch (_: Exception) {
         Result.retry()
     }
 
     companion object {
-        private const val NAME = "centryalert-sync"
+        private const val NAME = "sentryeye-sync"
 
         /** Android's minimum periodic interval is 15 minutes; it is not real-time. */
         fun schedule(context: Context) {
@@ -83,7 +105,7 @@ object Notifier {
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(CHANNEL, "Alertas del vehículo", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Avisos de seguridad, carga y batería de tu Tesla"
+            description = "Avisos de tu Tesla enviados por tu servidor SentryEye"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 300, 150, 300)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -110,7 +132,7 @@ object Notifier {
             .setColor(0xFFE82127.toInt())
             .setContentTitle(event.title)
             .setContentText(event.description)
-            .setSubText("CentryAlert")
+            .setSubText("SentryEye")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(if (event.kind.category == EventCategory.SECURITY) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
