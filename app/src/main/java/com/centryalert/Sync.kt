@@ -25,9 +25,32 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 object VehicleSync {
     private val mutex = Mutex()
+
+    private val lock = Any()
+
+    /**
+     * Un aviso del servidor (por la conexión en directo o al sincronizar): se guarda en el historial una sola vez
+     * y se notifica si el servidor lo marca para la app y es reciente (los de hace más de 30 min solo van al historial).
+     */
+    fun ingest(context: Context, o: JSONObject, live: Boolean) { synchronized(lock) {
+        val store = Store(context)
+        val id = o.optLong("id")
+        if (id <= 0) return@synchronized
+        if (id > store.lastServerEvent) store.lastServerEvent = id
+        if (store.events.any { it.id == id }) return@synchronized
+        val ev = VehicleEvent(
+            id = id, kind = EventKind.fromServer(o.optString("type"), o.optString("category")),
+            title = o.optString("title", "Aviso de SentryEye"),
+            description = listOf(o.optString("zone"), o.optString("detail")).filter { it.isNotBlank() }.joinToString(" · "),
+            time = (o.optDouble("ts", System.currentTimeMillis() / 1000.0) * 1000).toLong(),
+        )
+        store.events = listOf(ev) + store.events
+        if (live && o.optBoolean("notify") && System.currentTimeMillis() - ev.time < 30 * 60_000L) Notifier.show(context, ev)
+    } }
 
     /** La imagen del coche (Controles → Personalizar) ha cambiado en el servidor. */
     @Volatile var carChanged = false
@@ -57,31 +80,16 @@ object VehicleSync {
 private fun serverEvents(context: Context, store: Store) {
     val first = store.lastServerEvent < 0
     val list = runCatching { DeviceAuth.fetchEvents(context, if (first) 0 else store.lastServerEvent) }.getOrNull() ?: return
-    var maxId = maxOf(store.lastServerEvent, 0)
-    val fresh = mutableListOf<Pair<VehicleEvent, Boolean>>()
-    for (i in 0 until list.length()) {
-        val o = list.optJSONObject(i) ?: continue
-        val id = o.optLong("id")
-        if (id > maxId) maxId = id
-        val ev = VehicleEvent(
-            id = id, kind = EventKind.fromServer(o.optString("type"), o.optString("category")),
-            title = o.optString("title", "Aviso de SentryEye"),
-            description = listOf(o.optString("zone"), o.optString("detail")).filter { it.isNotBlank() }.joinToString(" · "),
-            time = (o.optDouble("ts", System.currentTimeMillis() / 1000.0) * 1000).toLong(),
-        )
+    for (k in 0 until list.length()) {
         // al vincular se carga el historial del servidor sin volver a notificarlo
-        fresh += ev to (!first && o.optBoolean("notify"))
+        list.optJSONObject(k)?.let { VehicleSync.ingest(context, it, live = !first) }
     }
-    store.lastServerEvent = maxId
-    if (fresh.isEmpty()) return
-    val known = store.events.map { it.id }.toSet()
-    val add = fresh.filter { it.first.id !in known }
-    store.events = add.map { it.first }.reversed() + store.events
-    add.filter { it.second }.forEach { Notifier.show(context, it.first) }
+    if (first && store.lastServerEvent < 0) store.lastServerEvent = 0
 }
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
+        AlertService.start(applicationContext)          // por si Android cerró la conexión en directo
         VehicleSync.run(applicationContext, force = false)
         Result.success()
     } catch (error: DeviceAuth.ApiException) {

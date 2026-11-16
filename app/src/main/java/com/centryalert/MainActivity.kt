@@ -153,7 +153,6 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var server by remember { mutableStateOf(store.serverSettings) }
     var car by remember { mutableStateOf(CarStyle.cached(context)?.asImageBitmap()) }
     var carColor by remember { mutableStateOf(CarStyle.color(context)) }
-    var live by remember { mutableStateOf(false) }
     var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
     var pairToken by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
@@ -221,7 +220,9 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                 store.linked = true
                 linked = true; needsRelink = false; pairDialog = false; pairToken = ""; tab = "Inicio"
                 SyncWorker.schedule(context)
+                AlertService.start(context)
                 askNotificationPermission()
+                AlertService.askBatteryExemption(context)
                 Toast.makeText(context, "Conectada con tu servidor SentryEye", Toast.LENGTH_SHORT).show()
                 refresh(force = true)
             } catch (e: Exception) {
@@ -234,6 +235,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 
     fun unlink() {
         scope.launch {
+            AlertService.stop(context)
             runCatching { withContext(Dispatchers.IO) { DeviceAuth.unlinkTesla(context) } }
             SyncWorker.cancel(context)
             store.linked = false
@@ -286,7 +288,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
     LaunchedEffect(requestedTab) { requestedTab?.let { if (it in Tabs) tab = it; onTabHandled() } }
     LaunchedEffect(Unit) {
-        if (linked) { SyncWorker.schedule(context); refresh(force = false) }
+        if (linked) { SyncWorker.schedule(context); AlertService.start(context); refresh(force = false) }
         var n = 0
         while (true) {
             delay(30_000); now = System.currentTimeMillis()
@@ -306,7 +308,6 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                             when (tab) {
                                 "Inicio" -> HomeScreen(
                                     summary, model, car, DeviceAuth.serverUrl(context), lastSync, now, error, needsRelink, refreshing, lowBattery,
-                                    onLive = { live = true },
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
@@ -331,7 +332,6 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         BottomNav(tab) { tab = it }
                     }
                 }
-                if (live && linked) LiveScreen(DeviceAuth.credentials(context)) { live = false }
                 if (pairDialog) PairDialog(pairUrl, { pairUrl = it }, pairToken, { pairToken = it }, linking, ::connect) { pairDialog = false }
                 if (showInfo) InfoDialog { showInfo = false }
             }
@@ -514,7 +514,7 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 @Composable
 private fun HomeScreen(
     s: VehicleSummary?, model: String, car: ImageBitmap?, serverUrl: String?, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
-    refreshing: Boolean, lowBattery: Int, onLive: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
+    refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
     var menu by remember { mutableStateOf(false) }
@@ -562,19 +562,6 @@ private fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        // botón Live siempre visible (en rojo cuando el coche está en marcha)
-                        run {
-                            Spacer(Modifier.width(10.dp))
-                            Button(
-                                onClick = onLive, colors = ButtonDefaults.buttonColors(containerColor = if (driving) Red else pal.chip, contentColor = Color.White),
-                                shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
-                            ) {
-                                Box(Modifier.size(8.dp).background(if (driving) Color.White else Red, CircleShape))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Live", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
                     }
                     val (status, color) = when {
                         s == null && refreshing -> "Conectando…" to pal.muted
@@ -718,38 +705,6 @@ private fun SentryIcon(on: Boolean, size: Dp) {
     Box(Modifier.size(size)) {
         Image(painterResource(R.drawable.ic_sentry_ring), "Centinela", Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
         Image(painterResource(R.drawable.ic_sentry_dot), null, Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
-    }
-}
-
-/** Botón «Live»: la pantalla simple del servidor adaptada al teléfono, con la sesión de la app (solo lectura). */
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun LiveScreen(creds: Pair<String, String>?, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    Box(Modifier.fillMaxSize().background(Color(0xFF0E0F11)).systemBarsPadding()) {
-        if (creds == null) { LaunchedEffect(Unit) { onClose() }; return@Box }
-        val (url, token) = creds
-        AndroidView(
-            factory = { ctx ->
-                CookieManager.getInstance().setAcceptCookie(true)
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.userAgentString = settings.userAgentString + " SentryEye-Android-Nativa"
-                    webViewClient = WebViewClient()
-                    webChromeClient = WebChromeClient()
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    loadUrl("$url/app/session?next=" + Uri.encode("/log/simple?app=1"), mapOf("Authorization" to "Bearer $token"))
-                }
-            },
-            onRelease = { it.destroy() },
-            modifier = Modifier.fillMaxSize(),
-        )
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(40.dp).background(Color(0x99000000), CircleShape),
-        ) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
     }
 }
 
@@ -1083,7 +1038,7 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                 "Esta app se conecta a tu propio servidor SentryEye, que recibe la telemetría de tu Tesla en tiempo real.\n\n" +
                     "1. En el panel web de SentryEye, ve a Servidor → «Vincular la app» y abre en este móvil el enlace «Vincular la app nativa».\n" +
                     "2. O pulsa «Conectar con SentryEye» y escribe la dirección del servidor y el token de la app.\n\n" +
-                    "Con la app abierta se actualiza cada minuto; en segundo plano, cada 15 minutos aproximadamente (el mínimo de Android). " +
+                    "Los avisos llegan al instante aunque cierres la app: SentryEye se queda conectado a tu servidor (verás una notificación fija «SentryEye vigilando»). " +
                     "Las alertas y la autonomía se configuran igual aquí que en el panel web. Ningún dato pasa por servidores de terceros."
             )
         },
