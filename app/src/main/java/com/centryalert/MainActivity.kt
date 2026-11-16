@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -132,7 +133,10 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     val store = remember { Store(context) }
     val scope = rememberCoroutineScope()
 
-    var linked by remember { mutableStateOf(store.linked) }
+    var linked by remember { mutableStateOf(store.linked && DeviceAuth.isPaired(context)) }
+    var pairDialog by remember { mutableStateOf(false) }
+    var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
+    var pairToken by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
     var events by remember { mutableStateOf(store.events) }
     var lastSync by remember { mutableLongStateOf(store.lastSync) }
@@ -170,8 +174,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
             } catch (e: Exception) {
                 val code = (e as? DeviceAuth.ApiException)?.code
                 when (code) {
-                    "tesla_not_linked", "device_auth_required" -> { linked = false; store.linked = false; SyncWorker.cancel(context) }
-                    "tesla_reauth_required", "tesla_scope_missing" -> needsRelink = true
+                    "tesla_not_linked" -> { linked = false; store.linked = false; SyncWorker.cancel(context) }
+                    "bad_token" -> needsRelink = true
                 }
                 error = DeviceAuth.describeError(e)
             } finally {
@@ -180,15 +184,23 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
-    fun startLink() {
+    fun startLink() { pairDialog = true }
+
+    fun connect() {
         if (linking) return
         scope.launch {
             linking = true
             try {
-                val url = withContext(Dispatchers.IO) { DeviceAuth.startTeslaAuthorization(context) }
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                withContext(Dispatchers.IO) { DeviceAuth.pair(context, pairUrl, pairToken) }
+                store.clearVehicleData()
+                store.linked = true
+                linked = true; needsRelink = false; pairDialog = false; pairToken = ""; tab = "Inicio"
+                SyncWorker.schedule(context)
+                askNotificationPermission()
+                Toast.makeText(context, "Conectada con tu servidor SentryEye", Toast.LENGTH_SHORT).show()
+                refresh(force = true)
             } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "No se pudo iniciar la conexión con Tesla", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
             } finally {
                 linking = false
             }
@@ -206,19 +218,13 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
 
     // Auto-connect as soon as Tesla redirects back after the owner authorizes.
+    // Enlace de SentryEye (Servidor → «Vincular SentryAlert»): sentryalert://pair?url=…&token=…
     LaunchedEffect(oauthResult) {
         val uri = oauthResult ?: return@LaunchedEffect
-        if (uri.getQueryParameter("result") == "success") {
-            store.linked = true
-            linked = true
-            tab = "Inicio"
-            SyncWorker.schedule(context)
-            askNotificationPermission()
-            Toast.makeText(context, "Cuenta Tesla vinculada. Conectando con tu vehículo…", Toast.LENGTH_SHORT).show()
-            refresh(force = true)
-        } else {
-            val reason = uri.getQueryParameter("reason")
-            Toast.makeText(context, "No se pudo vincular la cuenta Tesla" + (reason?.let { " ($it)" } ?: ""), Toast.LENGTH_LONG).show()
+        if (uri.host == "pair") {
+            uri.getQueryParameter("url")?.let { pairUrl = it }
+            uri.getQueryParameter("token")?.let { pairToken = it }
+            if (pairUrl.isNotBlank() && pairToken.isNotBlank()) connect() else pairDialog = true
         }
         onOAuthHandled()
     }
@@ -258,6 +264,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         BottomNav(tab) { tab = it }
                     }
                 }
+                if (pairDialog) PairDialog(pairUrl, { pairUrl = it }, pairToken, { pairToken = it }, linking, ::connect) { pairDialog = false }
                 if (showInfo) InfoDialog { showInfo = false }
             }
         }
@@ -269,7 +276,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 @Composable
 private fun Brand(size: Int, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text("Centry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+        Text("Sentry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
         Text("Alert", color = Red, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
     }
 }
@@ -407,7 +414,7 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(54.dp),
             ) {
                 if (linking) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text("Vincular cuenta Tesla", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                else Text("Conectar con SentryEye", fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(14.dp))
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onInfo).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -450,7 +457,7 @@ private fun HomeScreen(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Actualizar ahora") }, onClick = { menu = false; onRefresh() })
                     DropdownMenuItem(text = { Text("Más información") }, onClick = { menu = false; onInfo() })
-                    DropdownMenuItem(text = { Text("Desvincular cuenta Tesla") }, onClick = { menu = false; onUnlink() })
+                    DropdownMenuItem(text = { Text("Desconectar de SentryEye") }, onClick = { menu = false; onUnlink() })
                 }
             }
             Brand(22, Modifier.align(Alignment.Center))
@@ -763,14 +770,14 @@ private fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Text("Cuenta Tesla", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+            Text("Servidor SentryEye", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
             Panel(Modifier.clickable { accountDialog = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ElectricCar, null, tint = Red, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if (connected) "Conectada" else "Requiere autorización", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(if (connected) "Autorización activa" else "Toca para volver a vincular", color = if (connected) Green else Yellow, fontSize = 13.sp)
+                        Text(if (connected) "Conectada" else "Token no válido", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(if (connected) "Recibiendo datos de tu servidor" else "Toca para volver a vincular", color = if (connected) Green else Yellow, fontSize = 13.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                 }
@@ -791,10 +798,10 @@ private fun SettingsScreen(
     }
     if (accountDialog) AlertDialog(
         onDismissRequest = { accountDialog = false },
-        title = { Text("Cuenta Tesla") },
-        text = { Text(if (connected) "Tu cuenta está autorizada. Puedes volver a autorizarla para cambiar permisos o desvincularla de este teléfono." else "La autorización ha caducado o falta un permiso. Vuelve a vincular tu cuenta.") },
-        confirmButton = { TextButton(onClick = { accountDialog = false; onRelink() }) { Text("Volver a autorizar", color = Red) } },
-        dismissButton = { TextButton(onClick = { accountDialog = false; onUnlink() }) { Text("Desvincular") } },
+        title = { Text("Servidor SentryEye") },
+        text = { Text(if (connected) "La app recibe los datos y avisos de tu servidor SentryEye. Puedes cambiar el servidor o el token, o desconectar este teléfono." else "El servidor ha rechazado el token (quizá se regeneró en SentryEye). Vuelve a vincular la app.") },
+        confirmButton = { TextButton(onClick = { accountDialog = false; onRelink() }) { Text("Cambiar servidor o token", color = Red) } },
+        dismissButton = { TextButton(onClick = { accountDialog = false; onUnlink() }) { Text("Desconectar") } },
     )
     if (batteryDialog) {
         var value by remember { mutableFloatStateOf(lowBattery.toFloat()) }
@@ -852,15 +859,14 @@ private fun InfoDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Entendido", color = Red) } },
-        title = { Text("Cómo funciona CentryAlert") },
+        title = { Text("Cómo funciona SentryAlert") },
         text = {
             Text(
-                "1. Pulsa «Vincular cuenta Tesla» e inicia sesión en la web oficial de Tesla.\n" +
-                    "2. Autoriza el acceso a los datos del vehículo (y a la ubicación si quieres avisos de movimiento).\n" +
-                    "3. Al volver, la app se conecta sola y empieza a vigilar el estado del coche.\n\n" +
-                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada 15 minutos aproximadamente (el mínimo que permite Android en segundo plano), " +
-                    "sin despertar el coche cuando está dormido. Los avisos no son instantáneos y no sustituyen a la app oficial ni a un sistema de alarma.\n\n" +
-                    "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
+                "SentryAlert se conecta a tu propio servidor SentryEye, que es quien recibe la telemetría de tu Tesla.\n\n" +
+                    "1. En SentryEye, ve a Servidor → «Vincular la app» y abre en este móvil el enlace «Vincular SentryAlert».\n" +
+                    "2. O pulsa «Conectar con SentryEye» y escribe la dirección del servidor y el token de la app.\n\n" +
+                    "La app consulta el servidor cada 15 minutos aproximadamente (el mínimo que permite Android en segundo plano) y al abrirla. " +
+                    "Los avisos de seguridad que detecta SentryEye (intrusión, alarma, Centinela) también llegan aquí. Ningún dato pasa por servidores de terceros."
             )
         },
     )
@@ -892,4 +898,33 @@ private fun groupByDay(events: List<VehicleEvent>, now: Long): List<Pair<String,
         }
         label to list
     }
+}
+
+
+@Composable
+private fun PairDialog(
+    url: String, onUrl: (String) -> Unit, token: String, onToken: (String) -> Unit,
+    busy: Boolean, onConnect: () -> Unit, onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Conectar con SentryEye") },
+        text = {
+            Column {
+                Text("Los datos están en SentryEye → Servidor → «Vincular la app».", fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(url, onUrl, label = { Text("Dirección del servidor") }, placeholder = { Text("https://tu-dominio.com") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(token, onToken, label = { Text("Token de la app") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConnect, enabled = !busy && url.isNotBlank() && token.isNotBlank()) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Conectar", color = Red)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }

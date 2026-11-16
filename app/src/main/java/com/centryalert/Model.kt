@@ -166,6 +166,11 @@ class Store(context: Context) {
         get() = prefs.getLong("last_sync", 0)
         set(v) = prefs.edit().putLong("last_sync", v).apply()
 
+    /** Último aviso de SentryEye ya visto (-1 = recién vinculado). */
+    var lastServerEvent: Long
+        get() = prefs.getLong("last_server_event", -1)
+        set(v) = prefs.edit().putLong("last_server_event", v).apply()
+
     fun alertEnabled(c: EventCategory) = prefs.getBoolean("alert_${c.name}", true)
     fun setAlertEnabled(c: EventCategory, v: Boolean) = prefs.edit().putBoolean("alert_${c.name}", v).apply()
 
@@ -182,7 +187,7 @@ class Store(context: Context) {
             prefs.edit().putString("events", arr.toString()).apply()
         }
 
-    fun clearVehicleData() = prefs.edit().remove("snapshot").remove("events").remove("last_sync").apply()
+    fun clearVehicleData() = prefs.edit().remove("snapshot").remove("events").remove("last_sync").remove("last_server_event").apply()
 
     companion object { const val MAX_EVENTS = 300 }
 }

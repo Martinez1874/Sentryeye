@@ -1,9 +1,11 @@
 package com.centryalert
 
 import android.content.Context
+import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -14,24 +16,29 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Device credential storage protected by an AES-GCM key held in Android Keystore.
- * The raw device bearer token is never written to disk in plaintext.
+ * Conexión con el servidor SentryEye del propietario (Synology).
+ *
+ * La app ya no usa ningún servidor intermedio: habla directamente con SentryEye usando
+ * la URL del servidor y el token de la app (Servidor → paso 9 en SentryEye).
+ * El token se guarda cifrado con una clave AES-GCM del Android Keystore.
  */
 object DeviceAuth {
-    private const val API = "https://centryalert-api.jose-martinez1874.workers.dev"
     private const val PREFS = "sentry_secure"
-    private const val TOKEN = "device_token_enc"
+    private const val TOKEN = "server_token_enc"
+    private const val URL_KEY = "server_url"
     private const val KEY_ALIAS = "sentryalert_device_key"
+
+    class ApiException(val code: String, val httpStatus: Int) : Exception(code)
+
+    // ---------- almacenamiento seguro ----------
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true)
                 .build()
@@ -39,136 +46,107 @@ object DeviceAuth {
         return generator.generateKey()
     }
 
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
     private fun saveToken(context: Context, token: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        val packed = cipher.iv + encrypted
-        val encoded = Base64.encodeToString(packed, Base64.NO_WRAP)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(TOKEN, encoded).apply()
+        val packed = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        prefs(context).edit().putString(TOKEN, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
     }
 
     private fun readToken(context: Context): String? {
-        val encoded = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TOKEN, null) ?: return null
+        val encoded = prefs(context).getString(TOKEN, null) ?: return null
         return try {
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
-            val iv = packed.copyOfRange(0, 12)
-            val ciphertext = packed.copyOfRange(12, packed.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+            String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun request(url: String, method: String, bearer: String? = null): HttpURLConnection {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
+    fun serverUrl(context: Context): String? = prefs(context).getString(URL_KEY, null)
+
+    fun isPaired(context: Context) = serverUrl(context) != null && readToken(context) != null
+
+    /** "josephkarlsen.sytes.net" → "https://josephkarlsen.sytes.net" (sin barra final). */
+    fun normalizeUrl(raw: String): String {
+        var u = raw.trim().trimEnd('/')
+        if (u.isEmpty()) throw ApiException("bad_url", 0)
+        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) u = "https://$u"
+        val parsed = Uri.parse(u)
+        if (parsed.host.isNullOrBlank()) throw ApiException("bad_url", 0)
+        return u
+    }
+
+    // ---------- HTTP ----------
+
+    private fun get(url: String, token: String): JSONObject {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
             connectTimeout = 15000
             readTimeout = 20000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
-            if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
-        }
-        return connection
-    }
-
-    private fun register(context: Context): String {
-        val connection = request("$API/v1/devices", "POST").apply {
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", "SentryAlert-Android")
         }
         try {
-            connection.outputStream.use { it.write("{}".toByteArray()) }
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code != 201) throw IllegalStateException("No se pudo registrar el dispositivo (HTTP $code)")
-            val token = JSONObject(body).getString("device_token")
-            saveToken(context, token)
-            return token
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    fun isTeslaLinked(context: Context): Boolean {
-        val token = readToken(context) ?: return false
-        val connection = request("$API/v1/tesla/status", "GET", token)
-        try {
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code != 200) return false
-            return JSONObject(body).optBoolean("linked", false)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    class ApiException(val code: String, val httpStatus: Int) : Exception(code)
-
-    /** Latest vehicle summary. `force` skips the server's "let the car sleep" shortcut. */
-    fun fetchSummary(context: Context, force: Boolean = false): VehicleSummary {
-        val token = readToken(context) ?: throw ApiException("tesla_not_linked", 404)
-        val connection = request("$API/v1/vehicle/summary" + if (force) "?force=1" else "", "GET", token)
-        try {
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code != 200) {
-                val error = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
-                throw ApiException(error.ifBlank { "http_$code" }, code)
+            val code = c.responseCode
+            val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            when {
+                code == 401 -> throw ApiException("bad_token", code)
+                code == 404 -> throw ApiException("not_sentryeye", code)
+                code !in 200..299 -> throw ApiException("http_$code", code)
             }
-            return VehicleSummary.fromJson(JSONObject(body))
+            return runCatching { JSONObject(body) }.getOrElse { throw ApiException("not_sentryeye", code) }
         } finally {
-            connection.disconnect()
+            c.disconnect()
         }
+    }
+
+    private fun auth(context: Context): Pair<String, String> {
+        val url = serverUrl(context) ?: throw ApiException("tesla_not_linked", 404)
+        val token = readToken(context) ?: throw ApiException("tesla_not_linked", 404)
+        return url to token
+    }
+
+    /** Comprueba la URL y el token contra el servidor y, si son válidos, los guarda. */
+    fun pair(context: Context, rawUrl: String, token: String) {
+        val url = normalizeUrl(rawUrl)
+        val t = token.trim()
+        if (t.isEmpty()) throw ApiException("bad_token", 0)
+        val info = get("$url/api/v1/info", t)
+        if (!info.has("version")) throw ApiException("not_sentryeye", 200)
+        prefs(context).edit().putString(URL_KEY, url).apply()
+        saveToken(context, t)
     }
 
     fun unlinkTesla(context: Context) {
-        val token = readToken(context) ?: return
-        val connection = request("$API/v1/tesla/unlink", "POST", token).apply {
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-        }
-        try {
-            connection.outputStream.use { it.write("{}".toByteArray()) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw ApiException("http_$code", code)
-        } finally {
-            connection.disconnect()
-        }
+        prefs(context).edit().remove(URL_KEY).remove(TOKEN).apply()
     }
 
-    /** Human-readable Spanish explanation for API error codes. */
+    /** Estado actual del coche según SentryEye. */
+    fun fetchSummary(context: Context, @Suppress("UNUSED_PARAMETER") force: Boolean = false): VehicleSummary {
+        val (url, token) = auth(context)
+        return VehicleSummary.fromJson(get("$url/api/v1/summary", token))
+    }
+
+    /** Avisos que SentryEye ha detectado con id mayor que [after] (del más antiguo al más nuevo). */
+    fun fetchEvents(context: Context, after: Long): JSONArray {
+        val (url, token) = auth(context)
+        return get("$url/api/v1/events?after=$after", token).optJSONArray("events") ?: JSONArray()
+    }
+
+    /** Explicación en español de los errores. */
     fun describeError(error: Throwable): String = when ((error as? ApiException)?.code) {
-        "partner_not_registered" -> "La app aún no está registrada en la Fleet API de Tesla para esta región. Falta el paso de registro partner (ver docs)."
-        "tesla_reauth_required" -> "La autorización de Tesla ha caducado o se revocó. Vuelve a vincular la cuenta."
-        "tesla_scope_missing" -> "Falta un permiso en la autorización de Tesla. Vuelve a vincular la cuenta y acepta todos los permisos."
-        "wrong_region" -> "Tu cuenta Tesla pertenece a otra región. Hay que cambiar TESLA_AUDIENCE en el servidor."
-        "no_vehicles" -> "Tu cuenta Tesla no tiene vehículos asociados."
-        "rate_limited" -> "Demasiadas consultas a Tesla. Inténtalo en unos minutos."
-        "tesla_not_linked" -> "Cuenta Tesla sin vincular."
-        "device_auth_required" -> "Este teléfono no está registrado en el servidor. Vuelve a vincular la cuenta."
-        null -> "Sin conexión con el servidor. Comprueba tu conexión a Internet."
-        else -> "Error al consultar Tesla (${(error as ApiException).code})."
-    }
-
-    fun startTeslaAuthorization(context: Context): String {
-        val token = readToken(context) ?: register(context)
-        val connection = request("$API/oauth/start", "GET", token)
-        try {
-            val code = connection.responseCode
-            val location = connection.getHeaderField("Location")
-            if (code !in 300..399 || location.isNullOrBlank()) {
-                throw IllegalStateException("El servidor no ha podido iniciar la autorización (HTTP $code)")
-            }
-            return location
-        } finally {
-            connection.disconnect()
-        }
+        "bad_url" -> "La dirección del servidor no es válida. Ejemplo: https://tu-dominio.com"
+        "bad_token" -> "El token no es válido. Cópialo de SentryEye → Servidor → «Vincular la app» (si lo regeneraste, usa el nuevo)."
+        "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye actualizado."
+        "tesla_not_linked" -> "Esta app no está vinculada a tu servidor SentryEye."
+        null -> "Sin conexión con el servidor SentryEye. Comprueba tu conexión a Internet y la dirección."
+        else -> "Error del servidor SentryEye (${(error as ApiException).code})."
     }
 }

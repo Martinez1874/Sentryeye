@@ -1,26 +1,30 @@
-# CentryAlert (SentryAlert)
-Aplicación Android comunitaria para consultar información y recibir avisos de vehículos Tesla mediante autorización individual de cada propietario.
+# SentryAlert
+
+App Android de avisos para tu Tesla que funciona **directamente con tu servidor SentryEye** (el servidor de telemetría que tienes en tu NAS). No usa Cloudflare ni ningún otro servidor intermedio: ningún dato pasa por terceros.
 
 ## Estado
-**0.2.0-dev.** Interfaz CentryAlert (Inicio, Alertas, Historial, Ajustes), vinculación OAuth con conexión automática, lectura real del vehículo vía Fleet API a través del Worker, alertas por sondeo (~15 min) y exportación CSV.
+**1.0.0.** Inicio, Alertas, Historial y Ajustes. Lee el estado del coche desde SentryEye y recibe sus avisos de seguridad (intrusión, alarma, Centinela, alertas del coche). Exporta a CSV.
 
-Antes de que funcione hay que completar la configuración de Tesla y del Worker: ver **[docs/PUESTA_EN_MARCHA_TESLA.md](docs/PUESTA_EN_MARCHA_TESLA.md)**.
+## Cómo se conecta
+1. Actualiza SentryEye a la 1.0.0 (necesita el endpoint `/api/v1/summary`).
+2. En SentryEye, ve a **Servidor → «Vincular la app»** y abre en el móvil el enlace **«Vincular SentryAlert»**: la app se conecta sola.
+3. También puedes pulsar **«Conectar con SentryEye»** en la app y escribir la dirección del servidor y el token de la app.
+
+El token se guarda cifrado con el Android Keystore. Si lo regeneras en SentryEye, vuelve a vincular la app.
+
+## Qué usa del servidor
+| Endpoint | Para qué |
+|---|---|
+| `GET /api/v1/info` | Comprobar la dirección y el token al vincular |
+| `GET /api/v1/summary` | Estado del coche (batería, autonomía, carga, cierre, puertas, Centinela, clima, ubicación) |
+| `GET /api/v1/events?after=ID` | Avisos nuevos detectados por SentryEye |
+
+Todas las peticiones llevan `Authorization: Bearer <token de la app>`.
+
+## Frecuencia
+La app consulta el servidor al abrirla y en segundo plano cada 15 minutos aproximadamente (el mínimo de Android). Para avisos instantáneos usa la app SentryEye, que recibe el directo del servidor.
 
 ## Compilar
-El workflow de GitHub Actions compila una APK debug en cada push a main. También puede iniciarse desde Actions → Build Android APK → Run workflow.
+El workflow de GitHub Actions compila una APK debug en cada push a `main` (o desde Actions → Build Android APK → Run workflow).
 
-## Arquitectura prevista
-- Android: interfaz, preferencias, permisos y notificaciones locales.
-- Tesla OAuth: cada propietario autoriza su propia cuenta.
-- Cloudflare Worker: intercambio de códigos y renovación de tokens con el secreto de la aplicación protegido en servidor.
-- Tokens y datos separados por usuario.
-
-## Requisitos pendientes para la integración real
-1. Aprobación y credenciales Tesla Developer (Client ID/Secret).
-2. Dominio HTTPS y callback OAuth registrado.
-3. Configurar Worker con secreto en variables seguras.
-4. Implementar callback, validación state, intercambio y refresh rotatorio.
-5. Implementar llamadas Fleet API, gestión de coste/cuotas y notificaciones en segundo plano.
-6. Pruebas reales en dispositivos y con autorización de propietario.
-
-No incluir Client Secret, tokens, claves privadas ni datos personales en el repositorio ni en el APK.
+No incluir tokens, claves privadas ni datos personales en el repositorio ni en el APK.

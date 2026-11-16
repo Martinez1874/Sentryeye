@@ -44,6 +44,7 @@ object VehicleSync {
                 store.events = events + store.events
                 events.filter { store.alertEnabled(it.kind.category) }.forEach { Notifier.show(context, it) }
             }
+            serverAlerts(context, store)
             store.snapshot = current
             store.lastSync = now
             store.linked = true
@@ -52,12 +53,43 @@ object VehicleSync {
     }
 }
 
+/**
+ * Avisos de seguridad que detecta SentryEye en tiempo real (intrusión, alarma, Centinela, alertas del coche).
+ * El sondeo de la app no puede verlos, así que se traen del servidor y se notifican.
+ */
+private fun serverAlerts(context: Context, store: Store) {
+    val first = store.lastServerEvent < 0
+    val list = runCatching { DeviceAuth.fetchEvents(context, if (first) 0 else store.lastServerEvent) }.getOrNull() ?: return
+    var maxId = maxOf(store.lastServerEvent, 0)
+    val fresh = mutableListOf<VehicleEvent>()
+    for (i in 0 until list.length()) {
+        val o = list.optJSONObject(i) ?: continue
+        val id = o.optLong("id")
+        if (id > maxId) maxId = id
+        if (first) continue                      // al vincular no se repiten los avisos antiguos
+        val cat = o.optString("category")
+        if (cat !in setOf("amenaza", "centinela", "alerta_coche")) continue
+        if (!o.optBoolean("notify") && o.optInt("severity") < 2) continue
+        fresh += VehicleEvent(
+            id = 9_000_000_000_000L + id, kind = EventKind.ALARM,
+            title = o.optString("title", "Aviso de SentryEye"),
+            description = listOf(o.optString("zone"), o.optString("detail")).filter { it.isNotBlank() }.joinToString(" · "),
+            time = (o.optDouble("ts", System.currentTimeMillis() / 1000.0) * 1000).toLong(),
+        )
+    }
+    store.lastServerEvent = maxId
+    if (fresh.isNotEmpty()) {
+        store.events = fresh + store.events
+        if (store.alertEnabled(EventCategory.SECURITY)) fresh.forEach { Notifier.show(context, it) }
+    }
+}
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
         VehicleSync.run(applicationContext, force = false)
         Result.success()
     } catch (error: DeviceAuth.ApiException) {
-        if (error.code == "tesla_reauth_required" || error.code == "tesla_not_linked") Result.failure() else Result.retry()
+        if (error.code == "bad_token" || error.code == "tesla_not_linked") Result.failure() else Result.retry()
     } catch (_: Exception) {
         Result.retry()
     }
@@ -110,7 +142,7 @@ object Notifier {
             .setColor(0xFFE82127.toInt())
             .setContentTitle(event.title)
             .setContentText(event.description)
-            .setSubText("CentryAlert")
+            .setSubText("SentryAlert")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(if (event.kind.category == EventCategory.SECURITY) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
