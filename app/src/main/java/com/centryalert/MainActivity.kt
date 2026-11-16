@@ -46,6 +46,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ColorFilter
@@ -153,6 +156,17 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var server by remember { mutableStateOf(store.serverSettings) }
     var car by remember { mutableStateOf(CarStyle.cached(context)?.asImageBitmap()) }
     var carColor by remember { mutableStateOf(CarStyle.color(context)) }
+    var permTick by remember { mutableIntStateOf(0) }
+    var permDialog by remember { mutableStateOf(false) }
+    var callAlerts by remember { mutableStateOf(store.callAlerts) }
+    val perms = remember(permTick) { Permissions.items(context) }
+    // al volver de los ajustes del móvil se vuelven a comprobar los permisos
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) permTick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
     var pairToken by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
@@ -222,7 +236,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                 SyncWorker.schedule(context)
                 AlertService.start(context)
                 askNotificationPermission()
-                AlertService.askBatteryExemption(context)
+                permDialog = true          // lo que hace falta para que las alertas salgan siempre
                 Toast.makeText(context, "Conectada con tu servidor SentryEye", Toast.LENGTH_SHORT).show()
                 refresh(force = true)
             } catch (e: Exception) {
@@ -308,6 +322,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                             when (tab) {
                                 "Inicio" -> HomeScreen(
                                     summary, model, car, DeviceAuth.serverUrl(context), lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    permsMissing = perms.any { it.required && !it.ok }, onPerms = { permDialog = true },
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
@@ -315,6 +330,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
                                     car = car, carColor = carColor, onColor = ::setCarColor,
+                                    callAlerts = callAlerts, onCallAlerts = { callAlerts = it; store.callAlerts = it },
+                                    permsOk = perms.none { it.required && !it.ok }, onPerms = { permDialog = true },
                                     theme = theme, onTheme = { theme = it; store.theme = it },
                                     connected = !needsRelink, onRelink = ::startLink, onUnlink = ::unlink,
                                     server = server,
@@ -332,6 +349,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         BottomNav(tab) { tab = it }
                     }
                 }
+                if (permDialog) PermsDialog(perms, onOpen = { k -> Permissions.open(context, k) }) { permDialog = false }
                 if (pairDialog) PairDialog(pairUrl, { pairUrl = it }, pairToken, { pairToken = it }, linking, ::connect) { pairDialog = false }
                 if (showInfo) InfoDialog { showInfo = false }
             }
@@ -514,7 +532,7 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 @Composable
 private fun HomeScreen(
     s: VehicleSummary?, model: String, car: ImageBitmap?, serverUrl: String?, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
-    refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
+    refreshing: Boolean, lowBattery: Int, permsMissing: Boolean, onPerms: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
     var menu by remember { mutableStateOf(false) }
@@ -551,6 +569,20 @@ private fun HomeScreen(
                 }
             }
             val hero: @Composable () -> Unit = {
+                if (permsMissing) {
+                    Panel(Modifier.border(1.dp, Red, RoundedCornerShape(14.dp)).clickable(onClick = onPerms)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.NotificationsOff, null, tint = Red, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Faltan permisos para las alertas", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text("Toca para que salgan siempre, con la app cerrada y el móvil bloqueado", color = pal.muted, fontSize = 13.sp)
+                            }
+                            Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (error != null) {
                     Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
                         Text(error, color = pal.text, fontSize = 14.sp)
@@ -889,6 +921,7 @@ private fun toCsv(events: List<VehicleEvent>): String {
 @Composable
 private fun SettingsScreen(
     car: ImageBitmap?, carColor: String, onColor: (String) -> Unit,
+    callAlerts: Boolean, onCallAlerts: (Boolean) -> Unit, permsOk: Boolean, onPerms: () -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
     server: ServerSettings?, onRange: (String) -> Unit, onRoute: (String, String, Boolean) -> Unit,
 ) {
@@ -946,6 +979,24 @@ private fun SettingsScreen(
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                 }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Alertas con la app cerrada", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+            Panel(padding = 6.dp) {
+                AlertToggle({ Icon(Icons.Filled.PhoneInTalk, null, tint = pal.text, modifier = Modifier.size(20.dp)) },
+                    "Alarmas como una llamada", callAlerts) { onCallAlerts(it) }
+                Text("Intrusiones, alarma y Centinela salen a pantalla completa con sonido de alarma, aunque el móvil esté bloqueado.",
+                    color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 44.dp, end = 8.dp, bottom = 8.dp))
+                Row(Modifier.fillMaxWidth().clickable(onClick = onPerms).padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (permsOk) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = if (permsOk) Green else Red, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (permsOk) "Permisos concedidos" else "Faltan permisos", color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
+                }
+                TextButton(onClick = {
+                    val now = System.currentTimeMillis()
+                    Notifier.show(context, VehicleEvent(now, EventKind.ALARM, "Prueba de alarma", "Así saldrá una alarma de tu coche con el móvil bloqueado.", now), urgent = true)
+                }, modifier = Modifier.padding(start = 4.dp)) { Text("Probar la alarma", color = Red) }
             }
             Spacer(Modifier.height(18.dp))
             Text("Autonomía", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
@@ -1099,5 +1150,35 @@ private fun PairDialog(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+
+@Composable
+private fun PermsDialog(items: List<Permissions.Item>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Para que las alertas salgan siempre") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Con la app cerrada y el móvil bloqueado, SentryEye necesita estos permisos:", fontSize = 14.sp)
+                Spacer(Modifier.height(10.dp))
+                items.forEach { it ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (it.ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
+                            tint = if (it.ok) Green else if (it.required) Red else Yellow, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(it.title + if (it.required) "" else " (recomendado)", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(it.why, fontSize = 12.sp)
+                        }
+                        if (!it.ok) TextButton(onClick = { onOpen(it.key) }) { Text("Activar", color = Red) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("En Xiaomi, Huawei, Oppo o Samsung activa también el «Inicio automático» / «Sin restricciones» de SentryEye en los ajustes del móvil.", fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Hecho", color = Red) } },
     )
 }

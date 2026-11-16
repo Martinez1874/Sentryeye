@@ -239,6 +239,11 @@ class Store(context: Context) {
         get() = prefs.getLong("last_server_event", -1)
         set(v) = prefs.edit().putLong("last_server_event", v).apply()
 
+    /** Alarmas como una llamada (pantalla completa con el móvil bloqueado). */
+    var callAlerts: Boolean
+        get() = prefs.getBoolean("call_alerts", true)
+        set(v) = prefs.edit().putBoolean("call_alerts", v).apply()
+
     var serverSettingsRaw: String?
         get() = prefs.getString("server_settings", null)
         set(v) = prefs.edit().putString("server_settings", v).apply()

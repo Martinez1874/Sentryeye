@@ -49,7 +49,11 @@ object VehicleSync {
             time = (o.optDouble("ts", System.currentTimeMillis() / 1000.0) * 1000).toLong(),
         )
         store.events = listOf(ev) + store.events
-        if (live && o.optBoolean("notify") && System.currentTimeMillis() - ev.time < 30 * 60_000L) Notifier.show(context, ev)
+        if (live && o.optBoolean("notify") && System.currentTimeMillis() - ev.time < 30 * 60_000L) {
+            // intrusiones, alarma y Centinela (o cualquier aviso crítico): como una llamada
+            val urgent = o.optInt("severity") >= 2 || o.optString("category") in setOf("amenaza", "centinela")
+            Notifier.show(context, ev, urgent && store.callAlerts)
+        }
     } }
 
     /** La imagen del coche (Controles → Personalizar) ha cambiado en el servidor. */
@@ -115,10 +119,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
 object Notifier {
     private const val CHANNEL = "vehicle_alerts_v1"
+    const val ALARM_CHANNEL = "vehicle_alarm_v2"
 
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val channel = NotificationChannel(CHANNEL, "Alertas del vehículo", NotificationManager.IMPORTANCE_HIGH).apply {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Alertas del vehículo", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Avisos de tu Tesla enviados por tu servidor SentryEye"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 300, 150, 300)
@@ -127,34 +133,61 @@ object Notifier {
                 RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT).build()
             )
-        }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        })
+        // alarmas: como una llamada (pantalla completa, sonido de alarma, salta el «No molestar» si se permite)
+        nm.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Alarmas del coche (como una llamada)", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Intrusiones, alarma y Centinela: suenan y se ven aunque el móvil esté bloqueado"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 700, 400, 700, 400, 1200)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
+            setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            )
+        })
     }
 
-    fun show(context: Context, event: VehicleEvent) {
+    /** urgent = alerta como una llamada: pantalla completa aunque esté bloqueado, con sonido de alarma. */
+    fun show(context: Context, event: VehicleEvent, urgent: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         createChannel(context)
+        val nid = (event.id % Int.MAX_VALUE).toInt()
         val open = PendingIntent.getActivity(
-            context, 0,
+            context, nid,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("open_tab", "Alertas"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val b = NotificationCompat.Builder(context, if (urgent) ALARM_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_alert)
             .setColor(0xFFE82127.toInt())
             .setContentTitle(event.title)
             .setContentText(event.description)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(event.description))
             .setSubText("SentryEye")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(if (event.kind.category == EventCategory.SECURITY) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
+            .setPriority(if (urgent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(open)
             .setWhen(event.time)
-            .build()
-        runCatching { NotificationManagerCompat.from(context).notify((event.id % Int.MAX_VALUE).toInt(), notification) }
+        if (urgent) {
+            val full = PendingIntent.getActivity(
+                context, nid + 1,
+                Intent(context, AlarmActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                    .putExtra(AlarmActivity.EXTRA_TITLE, event.title)
+                    .putExtra(AlarmActivity.EXTRA_DETAIL, event.description)
+                    .putExtra(AlarmActivity.EXTRA_TIME, event.time)
+                    .putExtra(AlarmActivity.EXTRA_NOTIF, nid),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            b.setFullScreenIntent(full, true).setOngoing(true).addAction(0, "Ver", full)
+        } else {
+            b.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        runCatching { NotificationManagerCompat.from(context).notify(nid, b.build()) }
     }
 }
