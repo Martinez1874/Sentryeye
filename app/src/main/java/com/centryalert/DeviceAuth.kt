@@ -91,7 +91,7 @@ object DeviceAuth {
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("User-Agent", "SentryAlert-Android")
+            setRequestProperty("User-Agent", "SentryEye-Android-Nativa")
         }
         try {
             val code = c.responseCode
@@ -140,12 +140,46 @@ object DeviceAuth {
         return get("$url/api/v1/events?after=$after", token).optJSONArray("events") ?: JSONArray()
     }
 
+    /** Ajustes compartidos con el servidor (autonomía y alertas por canal). */
+    fun fetchSettings(context: Context): JSONObject {
+        val (url, token) = auth(context)
+        return get("$url/api/v1/settings", token)
+    }
+
+    /** Cambia ajustes en el servidor; devuelve los ajustes ya guardados. */
+    fun saveSettings(context: Context, body: JSONObject): JSONObject {
+        val (url, token) = auth(context)
+        val c = (URL("$url/api/v1/settings").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 20000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", "SentryEye-Android-Nativa")
+        }
+        try {
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401) throw ApiException("bad_token", code)
+            if (code !in 200..299) throw ApiException("http_$code", code)
+            val j = JSONObject(text)
+            if (j.optBoolean("demo")) throw ApiException("demo", code)
+            return j
+        } finally {
+            c.disconnect()
+        }
+    }
+
     /** Explicación en español de los errores. */
     fun describeError(error: Throwable): String = when ((error as? ApiException)?.code) {
         "bad_url" -> "La dirección del servidor no es válida. Ejemplo: https://tu-dominio.com"
-        "bad_token" -> "El token no es válido. Cópialo de SentryEye → Servidor → «Vincular la app» (si lo regeneraste, usa el nuevo)."
-        "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye actualizado."
+        "bad_token" -> "El token no es válido. Cópialo del panel web: Servidor → «Vincular la app» (si lo regeneraste, usa el nuevo)."
+        "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye 1.0.0."
         "tesla_not_linked" -> "Esta app no está vinculada a tu servidor SentryEye."
+        "demo" -> "Servidor de demostración: los cambios no se guardan."
         null -> "Sin conexión con el servidor SentryEye. Comprueba tu conexión a Internet y la dirección."
         else -> "Error del servidor SentryEye (${(error as ApiException).code})."
     }

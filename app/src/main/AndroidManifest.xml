@@ -7,7 +7,7 @@
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
-        android:label="SentryAlert"
+        android:label="SentryEye"
         android:theme="@style/Theme.CentryAlert">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
@@ -18,6 +18,7 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="sentryeye" android:host="pair"/>
                 <data android:scheme="sentryalert" android:host="pair"/>
             </intent-filter>
         </activity>

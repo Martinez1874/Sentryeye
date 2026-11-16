@@ -7,7 +7,7 @@ App Android de avisos para tu Tesla que funciona **directamente con tu servidor 
 
 ## Cómo se conecta
 1. Actualiza SentryEye a la 1.0.0 (necesita el endpoint `/api/v1/summary`).
-2. En SentryEye, ve a **Servidor → «Vincular la app»** y abre en el móvil el enlace **«Vincular SentryAlert»**: la app se conecta sola.
+2. En SentryEye, ve a **Servidor → «Vincular la app»** y abre en el móvil el enlace **«Vincular la app nativa»**: la app se conecta sola.
 3. También puedes pulsar **«Conectar con SentryEye»** en la app y escribir la dirección del servidor y el token de la app.
 
 El token se guarda cifrado con el Android Keystore. Si lo regeneras en SentryEye, vuelve a vincular la app.

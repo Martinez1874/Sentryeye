@@ -4,7 +4,7 @@ SentryAlert muestra el estado de tu Tesla y te avisa usando tu propio servidor *
 
 ## Vincular
 1. Abre SentryEye en el navegador del móvil → **Servidor** → paso **«Vincular la app»**.
-2. Pulsa **«Vincular SentryAlert»**. La app se abre y se conecta sola.
+2. Pulsa **«Vincular la app nativa»**. La app se abre y se conecta sola.
 3. Si prefieres hacerlo a mano: en la app pulsa **«Conectar con SentryEye»** y escribe la dirección del servidor (por ejemplo `https://tu-dominio.com`) y el token de la app que aparece en ese mismo paso.
 
 ## Avisos
