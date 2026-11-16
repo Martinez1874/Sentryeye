@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.data?.scheme in setOf("sentryeye", "sentryalert")) oauthResult = intent.data
+        if (intent?.data?.scheme in setOf("sentryeye", "sentryalert")) oauthResult = intent?.data
         intent?.getStringExtra("open_tab")?.let { requestedTab = it }
     }
 }
