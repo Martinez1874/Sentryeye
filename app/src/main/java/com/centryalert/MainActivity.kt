@@ -84,9 +84,10 @@ data class Palette(
     val divider: Color, val nav: Color, val dark: Boolean,
 )
 
+// los mismos tonos que SentryAlert
 private val DarkPalette = Palette(
-    bg = Color(0xFF070708), panel = Color(0xFF16171A), chip = Color(0xFF26272B), text = Color.White,
-    muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF0E0F11), dark = true,
+    bg = Color(0xFF161819), panel = Color(0xFF1F2125), chip = Color(0xFF2C2E33), text = Color.White,
+    muted = Color(0xFF9A9CA2), divider = Color(0xFF2A2C30), nav = Color(0xFF1C1D21), dark = true,
 )
 private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
@@ -539,10 +540,14 @@ private fun HomeScreen(
             val wide = maxWidth >= 600.dp
             // el coche, integrado con la cabecera (sin recuadro), como en SentryAlert
             val car3d: @Composable () -> Unit = {
-                Box(Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 1.62f)) {
-                    if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, Modifier.fillMaxSize())
-                    else CarPicture(car, Modifier.fillMaxSize().graphicsLayer(scaleX = 1.16f, scaleY = 1.16f))
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to pal.bg, .1f to Color.Transparent, .85f to Color.Transparent, 1f to pal.bg)))
+                // centrado, entero (sin recortar) y fundido con el fondo por los cuatro lados
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 2.08f), contentAlignment = Alignment.Center) {
+                        if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, Modifier.fillMaxSize())
+                        else CarPicture(car, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to pal.bg, .12f to Color.Transparent, .8f to Color.Transparent, 1f to pal.bg)))
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to pal.bg, .08f to Color.Transparent, .92f to Color.Transparent, 1f to pal.bg)))
+                    }
                 }
             }
             val hero: @Composable () -> Unit = {
@@ -647,7 +652,7 @@ private fun HomeScreen(
                             Spacer(Modifier.height(22.dp))
                             TyreCell(Modifier, "Trasera izq.", p(2), Alignment.Start)
                         }
-                        Icon(Icons.Filled.DirectionsCar, null, tint = pal.muted.copy(alpha = .6f), modifier = Modifier.size(64.dp))
+                        Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFF5E6066), modifier = Modifier.padding(horizontal = 8.dp).size(68.dp))
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                             TyreCell(Modifier, "Delantera dcha.", p(1), Alignment.End)
                             Spacer(Modifier.height(22.dp))
