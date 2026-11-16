@@ -562,14 +562,15 @@ private fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (driving) {
+                        // botón Live siempre visible (en rojo cuando el coche está en marcha)
+                        run {
                             Spacer(Modifier.width(10.dp))
                             Button(
-                                onClick = onLive, colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
+                                onClick = onLive, colors = ButtonDefaults.buttonColors(containerColor = if (driving) Red else pal.chip, contentColor = Color.White),
                                 shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                 modifier = Modifier.height(32.dp),
                             ) {
-                                Box(Modifier.size(8.dp).background(Color.White, CircleShape))
+                                Box(Modifier.size(8.dp).background(if (driving) Color.White else Red, CircleShape))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Live", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             }
@@ -652,7 +653,8 @@ private fun HomeScreen(
                             Spacer(Modifier.height(22.dp))
                             TyreCell(Modifier, "Trasera izq.", p(2), Alignment.Start)
                         }
-                        Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFF5E6066), modifier = Modifier.padding(horizontal = 8.dp).size(68.dp))
+                        Image(painterResource(R.drawable.ic_car_front), null, Modifier.padding(horizontal = 8.dp).width(76.dp).aspectRatio(1.46f),
+                            colorFilter = ColorFilter.tint(Color(0xFF6E7076)))
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                             TyreCell(Modifier, "Delantera dcha.", p(1), Alignment.End)
                             Spacer(Modifier.height(22.dp))
