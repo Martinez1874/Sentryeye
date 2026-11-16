@@ -275,6 +275,19 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
+    /** Borrar en la app = borrar en el servidor (y al revés: lo que se borra allí desaparece aquí). */
+    fun deleteOnServer(id: Long?) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { DeviceAuth.deleteEvents(context, id) }
+                store.events = if (id == null) emptyList() else store.events.filter { it.id != id }
+                events = store.events
+            } catch (e: Exception) {
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /** Cambia un ajuste compartido: se ve al momento y se guarda en el servidor (Ajustes del panel web). */
     fun saveServer(body: org.json.JSONObject, optimistic: ServerSettings?) {
         if (optimistic != null) server = optimistic
@@ -326,7 +339,9 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
-                                "Alertas" -> AlertsScreen(events, now, car, onClear = { store.events = emptyList(); events = emptyList() })
+                                "Alertas" -> AlertsScreen(events, now, car,
+                                    onClear = { deleteOnServer(null) },
+                                    onDelete = { e -> deleteOnServer(e.id) })
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
                                     car = car, carColor = carColor, onColor = ::setCarColor,
@@ -782,7 +797,15 @@ private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String
 // ---------- 3. Alertas ----------
 
 @Composable
-private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap?, onClear: () -> Unit) {
+private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap?, onClear: () -> Unit, onDelete: (VehicleEvent) -> Unit) {
+    var confirmAll by remember { mutableStateOf(false) }
+    if (confirmAll) AlertDialog(
+        onDismissRequest = { confirmAll = false },
+        title = { Text("Borrar todas las alertas") },
+        text = { Text("Se borrarán en la app y también en tu servidor SentryEye (panel web y otros móviles).") },
+        confirmButton = { TextButton(onClick = { confirmAll = false; onClear() }) { Text("Borrar", color = Red) } },
+        dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancelar") } },
+    )
     val pal = LocalPal.current
     var filter by remember { mutableStateOf<EventCategory?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -792,7 +815,7 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más", tint = pal.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Borrar alertas") }, onClick = { menu = false; onClear() })
+                    DropdownMenuItem(text = { Text("Borrar alertas") }, onClick = { menu = false; confirmAll = true })
                 }
             }
         }
@@ -831,6 +854,7 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap
         AlertDialog(
             onDismissRequest = { detail = null },
             confirmButton = { TextButton(onClick = { detail = null }) { Text("Cerrar", color = Red) } },
+            dismissButton = { TextButton(onClick = { detail = null; onDelete(e) }) { Text("Borrar") } },
             icon = { EventIcon(e.kind, 32.dp) },
             title = { Text(e.title) },
             text = { Text("${e.description}\n\n${SimpleDateFormat("EEEE d 'de' MMMM, HH:mm", ES_LOCALE).format(Date(e.time))}\nCategoría: ${e.kind.category.label}") },

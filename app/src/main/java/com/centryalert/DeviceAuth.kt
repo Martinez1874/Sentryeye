@@ -147,6 +147,27 @@ object DeviceAuth {
         return get("$url/api/v1/events?after=$after", token).optJSONArray("events") ?: JSONArray()
     }
 
+    /** Borra avisos también en el servidor: uno (id) o todos. */
+    fun deleteEvents(context: Context, id: Long? = null) {
+        val (url, token) = auth(context)
+        val c = (URL(if (id != null) "$url/api/v1/events/$id" else "$url/api/v1/events?all=1").openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", "SentryEye-Android-Nativa")
+        }
+        try {
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401) throw ApiException("bad_token", code)
+            if (code !in 200..299) throw ApiException("http_$code", code)
+            if (runCatching { JSONObject(text).optBoolean("demo") }.getOrDefault(false)) throw ApiException("demo", code)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     /** Ajustes compartidos con el servidor (autonomía y alertas por canal). */
     fun fetchSettings(context: Context): JSONObject {
         val (url, token) = auth(context)

@@ -56,6 +56,31 @@ object VehicleSync {
         }
     } }
 
+    /** El servidor ha borrado avisos (desde el panel web o desde otro móvil): se quitan también aquí. */
+    fun applyDeleted(context: Context, o: JSONObject) { synchronized(lock) {
+        val store = Store(context)
+        when {
+            o.optBoolean("all") -> store.events = emptyList()
+            o.has("id") -> { val id = o.optLong("id"); store.events = store.events.filter { it.id != id } }
+            o.has("day") -> {
+                val day = o.optString("day")
+                val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                store.events = store.events.filter { f.format(java.util.Date(it.time)) != day }
+            }
+        }
+    } }
+
+    /** Deja el historial igual que el del servidor: quita lo que se borró allí mientras el móvil no estaba conectado. */
+    fun reconcile(context: Context) {
+        val list = DeviceAuth.fetchEvents(context, 0)
+        val ids = (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optLong("id") }.toSet()
+        synchronized(lock) {
+            val store = Store(context)
+            store.events = if (ids.isEmpty()) emptyList() else { val min = ids.min(); store.events.filter { it.id < min || it.id in ids } }
+            store.lastReconcile = System.currentTimeMillis()
+        }
+    }
+
     /** La imagen del coche (Controles → Personalizar) ha cambiado en el servidor. */
     @Volatile var carChanged = false
 
@@ -70,6 +95,7 @@ object VehicleSync {
             val current = DeviceAuth.fetchSummary(context, force)
             runCatching { DeviceAuth.fetchSettings(context) }.getOrNull()?.let { store.serverSettingsRaw = it.toString() }
             serverEvents(context, store)
+            if (System.currentTimeMillis() - store.lastReconcile > 10 * 60_000L) runCatching { reconcile(context) }
             runCatching {
                 DeviceAuth.credentials(context)?.let { (u, t) -> if (CarStyle.sync(context, u, t) != null) carChanged = true }
             }

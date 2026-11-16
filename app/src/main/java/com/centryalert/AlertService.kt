@@ -97,6 +97,8 @@ class AlertService : Service() {
                             line.isEmpty() -> {
                                 if (event == "event" && data.isNotEmpty()) {
                                     runCatching { VehicleSync.ingest(this, JSONObject(data.toString()), live = true) }
+                                } else if (event == "deleted" && data.isNotEmpty()) {
+                                    runCatching { VehicleSync.applyDeleted(this, JSONObject(data.toString())) }
                                 }
                                 event = ""; data.setLength(0)
                             }

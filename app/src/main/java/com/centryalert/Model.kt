@@ -244,6 +244,10 @@ class Store(context: Context) {
         get() = prefs.getBoolean("call_alerts", true)
         set(v) = prefs.edit().putBoolean("call_alerts", v).apply()
 
+    var lastReconcile: Long
+        get() = prefs.getLong("last_reconcile", 0)
+        set(v) = prefs.edit().putLong("last_reconcile", v).apply()
+
     var serverSettingsRaw: String?
         get() = prefs.getString("server_settings", null)
         set(v) = prefs.edit().putString("server_settings", v).apply()
