@@ -69,6 +69,13 @@ object DeviceAuth {
 
     fun serverUrl(context: Context): String? = prefs(context).getString(URL_KEY, null)
 
+    /** Dirección y token del servidor (null si no está vinculada). */
+    fun credentials(context: Context): Pair<String, String>? {
+        val u = serverUrl(context) ?: return null
+        val t = readToken(context) ?: return null
+        return u to t
+    }
+
     fun isPaired(context: Context) = serverUrl(context) != null && readToken(context) != null
 
     /** "josephkarlsen.sytes.net" → "https://josephkarlsen.sytes.net" (sin barra final). */

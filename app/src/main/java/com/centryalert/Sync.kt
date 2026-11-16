@@ -29,6 +29,9 @@ import java.util.concurrent.TimeUnit
 object VehicleSync {
     private val mutex = Mutex()
 
+    /** La imagen del coche (Controles → Personalizar) ha cambiado en el servidor. */
+    @Volatile var carChanged = false
+
     /**
      * Trae del servidor el estado del coche, los ajustes compartidos y los avisos nuevos.
      * Los avisos los detecta SentryEye (en tiempo real con la telemetría); la app los guarda en el historial y
@@ -40,6 +43,9 @@ object VehicleSync {
             val current = DeviceAuth.fetchSummary(context, force)
             runCatching { DeviceAuth.fetchSettings(context) }.getOrNull()?.let { store.serverSettingsRaw = it.toString() }
             serverEvents(context, store)
+            runCatching {
+                DeviceAuth.credentials(context)?.let { (u, t) -> if (CarStyle.sync(context, u, t) != null) carChanged = true }
+            }
             store.snapshot = current
             store.lastSync = System.currentTimeMillis()
             store.linked = true

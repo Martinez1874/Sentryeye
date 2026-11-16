@@ -42,6 +42,7 @@ data class VehicleSummary(
     val place: String? = null,
     val tempSet: Double? = null,
     val version: String? = null,
+    val speedKmh: Double? = null,
 ) {
     val isCharging get() = chargingState == "Charging" || chargingState == "Starting"
 
@@ -62,6 +63,7 @@ data class VehicleSummary(
         put("charge_power_kw", chargePowerKw ?: JSONObject.NULL); put("sentry_label", sentryLabel ?: JSONObject.NULL)
         put("odometer_km", odometerKm ?: JSONObject.NULL); put("place", place ?: JSONObject.NULL)
         put("temp_set", tempSet ?: JSONObject.NULL); put("version", version ?: JSONObject.NULL)
+        put("speed_kmh", speedKmh ?: JSONObject.NULL)
     }
 
     companion object {
@@ -83,7 +85,7 @@ data class VehicleSummary(
             rangeMode = o.str("range_mode"), rangeKind = o.str("range_kind"),
             tpms = o.optJSONArray("tpms_bar")?.let { a -> (0 until a.length()).map { if (a.isNull(it)) null else a.optDouble(it).takeIf { v -> !v.isNaN() } } } ?: emptyList(),
             chargePowerKw = o.dbl("charge_power_kw"), sentryLabel = o.str("sentry_label"), odometerKm = o.int("odometer_km"),
-            place = o.str("place"), tempSet = o.dbl("temp_set"), version = o.str("version"),
+            place = o.str("place"), tempSet = o.dbl("temp_set"), version = o.str("version"), speedKmh = o.dbl("speed_kmh"),
         )
     }
 }

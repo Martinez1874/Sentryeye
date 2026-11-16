@@ -45,6 +45,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.compose.BackHandler
+import android.annotation.SuppressLint
+import android.media.PlaybackParams
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.VideoView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,6 +149,9 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var linked by remember { mutableStateOf(store.linked && DeviceAuth.isPaired(context)) }
     var pairDialog by remember { mutableStateOf(false) }
     var server by remember { mutableStateOf(store.serverSettings) }
+    var car by remember { mutableStateOf(CarStyle.cached(context)?.asImageBitmap()) }
+    var carColor by remember { mutableStateOf(CarStyle.color(context)) }
+    var live by remember { mutableStateOf(false) }
     var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
     var pairToken by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
@@ -168,6 +183,11 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                 val s = VehicleSync.run(context, force)
                 summary = s
                 server = store.serverSettings
+                if (VehicleSync.carChanged) {
+                    VehicleSync.carChanged = false
+                    car = withContext(Dispatchers.IO) { CarStyle.cached(context)?.asImageBitmap() }
+                    carColor = CarStyle.color(context)
+                }
                 if (store.modelFromCar) { model = s.model; store.model = s.model }
                 events = store.events
                 lastSync = store.lastSync
@@ -221,6 +241,22 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
 
     // Auto-connect as soon as Tesla redirects back after the owner authorizes.
+    /** Color del coche: se guarda en el servidor (Controles → Personalizar) y se ve en los dos sitios. */
+    fun setCarColor(hex: String) {
+        val before = carColor
+        carColor = hex
+        scope.launch {
+            try {
+                val (url, token) = DeviceAuth.credentials(context) ?: return@launch
+                val bmp = withContext(Dispatchers.IO) { CarStyle.setColor(context, url, token, hex) }
+                if (bmp != null) car = bmp.asImageBitmap()
+            } catch (e: Exception) {
+                carColor = before
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     /** Cambia un ajuste compartido: se ve al momento y se guarda en el servidor (Ajustes del panel web). */
     fun saveServer(body: org.json.JSONObject, optimistic: ServerSettings?) {
         if (optimistic != null) server = optimistic
@@ -267,15 +303,15 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         Box(Modifier.weight(1f)) {
                             when (tab) {
                                 "Inicio" -> HomeScreen(
-                                    summary, model, paint, lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    summary, model, car, DeviceAuth.serverUrl(context), lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    onLive = { live = true },
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
-                                "Alertas" -> AlertsScreen(events, now, onClear = { store.events = emptyList(); events = emptyList() })
+                                "Alertas" -> AlertsScreen(events, now, car, onClear = { store.events = emptyList(); events = emptyList() })
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
-                                    model = model, onModel = { m, auto -> store.modelFromCar = auto; val v = if (auto) summary?.model ?: m else m; model = v; store.model = v },
-                                    paint = paint, onPaint = { paint = it; store.paint = it },
+                                    car = car, carColor = carColor, onColor = ::setCarColor,
                                     theme = theme, onTheme = { theme = it; store.theme = it },
                                     connected = !needsRelink, onRelink = ::startLink, onUnlink = ::unlink,
                                     server = server,
@@ -293,6 +329,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         BottomNav(tab) { tab = it }
                     }
                 }
+                if (live && linked) LiveScreen(DeviceAuth.credentials(context)) { live = false }
                 if (pairDialog) PairDialog(pairUrl, { pairUrl = it }, pairToken, { pairToken = it }, linking, ::connect) { pairDialog = false }
                 if (showInfo) InfoDialog { showInfo = false }
             }
@@ -474,8 +511,8 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 
 @Composable
 private fun HomeScreen(
-    s: VehicleSummary?, model: String, paint: String, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
-    refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
+    s: VehicleSummary?, model: String, car: ImageBitmap?, serverUrl: String?, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
+    refreshing: Boolean, lowBattery: Int, onLive: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
     var menu by remember { mutableStateOf(false) }
@@ -495,22 +532,40 @@ private fun HomeScreen(
                 else IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Actualizar", tint = pal.text) }
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (error != null) item {
-                Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
-                    Text(error, color = pal.text, fontSize = 14.sp)
-                    if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
+        val driving = s != null && (s.state == "driving" || s.shiftState in setOf("D", "R", "N"))
+        // se adapta a cualquier pantalla: en móviles una columna; en tablets y plegables abiertos, dos
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 600.dp
+            val hero: @Composable () -> Unit = {
+                if (error != null) {
+                    Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
+                        Text(error, color = pal.text, fontSize = 14.sp)
+                        if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
+                    }
+                    Spacer(Modifier.height(10.dp))
                 }
-            }
-            item {
                 Panel(padding = 16.dp) {
-                    Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (driving) {
+                            Spacer(Modifier.width(10.dp))
+                            Button(
+                                onClick = onLive, colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
+                                shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).background(Color.White, CircleShape))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Live", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                     val (status, color) = when {
                         s == null && refreshing -> "Conectando…" to pal.muted
                         s == null -> "Sin datos todavía" to pal.muted
+                        driving -> ("En marcha" + (s.speedKmh?.let { " · ${it.toInt()} km/h" } ?: "")) to Green
+                        s.state == "charging" -> "Cargando" to Green
                         s.state == "online" -> "Conectado" to Green
                         s.state == "asleep" -> "En reposo" to Yellow
                         s.state == "offline" -> "Sin conexión" to Red
@@ -518,8 +573,8 @@ private fun HomeScreen(
                     }
                     Row {
                         Text(status, color = color, fontSize = 14.sp)
-                        val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp * 1000 else null } ?: lastSync
-                        if (s != null && ref > 0) Text(" · ${relative(ref, now)}", color = pal.muted, fontSize = 14.sp)
+                        val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp else null } ?: lastSync
+                        if (s != null && ref > 0 && !driving) Text(" · ${relative(ref, now)}", color = pal.muted, fontSize = 14.sp)
                     }
                     s?.place?.takeIf { it.isNotBlank() }?.let {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
@@ -528,50 +583,57 @@ private fun HomeScreen(
                             Text(it, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Image(
-                        painterResource(carImage(paint)), model,
-                        Modifier.fillMaxWidth().aspectRatio(1.97f).padding(vertical = 6.dp), contentScale = ContentScale.Fit,
-                    )
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 7.dp).size(width = 26.dp, height = 14.dp))
+                    val heroMod = Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 2.08f).padding(vertical = 6.dp)
+                    if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, heroMod)
+                    else CarPicture(car, heroMod)
+                    // batería y autonomía en la misma línea
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.size(width = 26.dp, height = 14.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text("autonomía " + (s?.rangeKind ?: if (s?.rangeMode == "rated") "nominal" else "típica"), color = pal.muted, fontSize = 12.sp)
-                        }
+                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(14.dp))
+                        Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.muted, fontSize = 22.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.height(8.dp))
                     val level = (s?.batteryLevel ?: 0) / 100f
                     val barColor = if ((s?.batteryLevel ?: 100) < lowBattery) Yellow else Green
-                    Box(Modifier.fillMaxWidth(0.58f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
+                    Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
                         Box(Modifier.fillMaxWidth(level).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(barColor))
                     }
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val tiles: @Composable () -> Unit = {
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val (cTitle, cSub) = chargeText(s)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.Bolt, null, tint = Green, modifier = Modifier.size(26.dp)) }, cTitle, cSub)
+                    Tile(Modifier.weight(1f).fillMaxHeight(), { Icon(Icons.Filled.Bolt, null, tint = Green, modifier = Modifier.size(26.dp)) }, cTitle, cSub)
                     val lockTitle = when (s?.locked) { true -> "Bloqueado"; false -> "Desbloqueado"; null -> "--" }
                     val lockSub = when (s?.doorsOpen) { true -> "Puertas abiertas"; false -> "Puertas cerradas"; null -> "Sin datos" }
-                    Tile(Modifier.weight(1f), {
+                    Tile(Modifier.weight(1f).fillMaxHeight(), {
                         Icon(if (s?.locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, null,
                             tint = if (s?.locked == false) Yellow else pal.text, modifier = Modifier.size(24.dp))
                     }, lockTitle, lockSub)
                 }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Tile(Modifier.weight(1f), { Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp)) },
-                        s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C",
-                        "Interior · exterior " + (s?.outsideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "--"))
-                    Tile(Modifier.weight(1f), {
-                        Icon(Icons.Filled.Visibility, null, tint = if (s?.sentryMode == true) Red else pal.text, modifier = Modifier.size(24.dp))
-                    }, s?.sentryLabel ?: when (s?.sentryMode) { true -> "Activado"; false -> "Desactivado"; null -> "--" }, "Modo Centinela")
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // interior y exterior en el mismo recuadro
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
+                        Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                Text(s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("Interior", color = pal.muted, fontSize = 13.sp)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(s?.outsideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("Exterior", color = pal.muted, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    Tile(Modifier.weight(1f).fillMaxHeight(), { SentryIcon(s?.sentryMode == true, 26.dp) },
+                        s?.sentryLabel ?: when (s?.sentryMode) { true -> "Activado"; false -> "Desactivado"; null -> "--" }, "Centinela")
                 }
-            }
-            item {
+                Spacer(Modifier.height(10.dp))
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.TireRepair, null, tint = pal.text, modifier = Modifier.size(24.dp))
@@ -590,17 +652,92 @@ private fun HomeScreen(
                     }
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val issue = issueOf(s, lowBattery)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.DirectionsCar, null, tint = if (issue == null) pal.text else Yellow, modifier = Modifier.size(24.dp)) },
-                        if (s == null) "--" else if (issue == null) "Ok" else "Atención", issue ?: if (s == null) "Sin datos" else "Sin alertas")
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.Speed, null, tint = pal.text, modifier = Modifier.size(24.dp)) },
-                        s?.odometerKm?.let { String.format(ES_LOCALE, "%,d km", it) } ?: "-- km", "Cuentakilómetros")
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp)) {
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.weight(1.1f)) { hero() }
+                        Column(Modifier.weight(1f)) { tiles() }
+                    }
+                } else {
+                    hero()
+                    Spacer(Modifier.height(10.dp))
+                    tiles()
                 }
+                Spacer(Modifier.height(16.dp))
             }
-            item { Spacer(Modifier.height(6.dp)) }
         }
+    }
+}
+
+/** El coche de Controles (imagen y color del servidor). */
+@Composable
+private fun CarPicture(car: ImageBitmap?, modifier: Modifier) {
+    if (car != null) Image(car, "Tu coche", modifier, contentScale = ContentScale.Fit)
+    else Image(painterResource(R.drawable.car_red), "Tu coche", modifier, contentScale = ContentScale.Fit)
+}
+
+/** En marcha: el mismo vídeo del coche moviéndose que la pantalla simple (/static/drive.mp4); más rápido con más velocidad. */
+@Composable
+private fun DriveVideo(serverUrl: String, speedKmh: Double, modifier: Modifier) {
+    val rate = (speedKmh / 50.0).coerceIn(.35, 2.5).toFloat()
+    AndroidView(
+        factory = { ctx ->
+            VideoView(ctx).apply {
+                setVideoURI(Uri.parse("$serverUrl/static/drive.mp4?v=1"))
+                setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    runCatching { mp.playbackParams = PlaybackParams().setSpeed(rate) }
+                    tag = mp
+                    start()
+                }
+                setOnErrorListener { _, _, _ -> true }
+            }
+        },
+        update = { v -> (v.tag as? android.media.MediaPlayer)?.let { mp -> runCatching { if (mp.isPlaying) mp.playbackParams = PlaybackParams().setSpeed(rate) } } },
+        modifier = modifier.clip(RoundedCornerShape(10.dp)),
+    )
+}
+
+/** El mismo icono de Centinela que Controles en el panel web (anillo y punto rojo si está activo). */
+@Composable
+private fun SentryIcon(on: Boolean, size: Dp) {
+    val pal = LocalPal.current
+    Box(Modifier.size(size)) {
+        Image(painterResource(R.drawable.ic_sentry_ring), "Centinela", Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
+        Image(painterResource(R.drawable.ic_sentry_dot), null, Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
+    }
+}
+
+/** Botón «Live»: la pantalla simple del servidor adaptada al teléfono, con la sesión de la app (solo lectura). */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LiveScreen(creds: Pair<String, String>?, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(Color(0xFF0E0F11)).systemBarsPadding()) {
+        if (creds == null) { LaunchedEffect(Unit) { onClose() }; return@Box }
+        val (url, token) = creds
+        AndroidView(
+            factory = { ctx ->
+                CookieManager.getInstance().setAcceptCookie(true)
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.userAgentString = settings.userAgentString + " SentryEye-Android-Nativa"
+                    webViewClient = WebViewClient()
+                    webChromeClient = WebChromeClient()
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    loadUrl("$url/app/session?next=" + Uri.encode("/log/simple?app=1"), mapOf("Authorization" to "Bearer $token"))
+                }
+            },
+            onRelease = { it.destroy() },
+            modifier = Modifier.fillMaxSize(),
+        )
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(40.dp).background(Color(0x99000000), CircleShape),
+        ) { Icon(Icons.Filled.Close, "Cerrar", tint = Color.White) }
     }
 }
 
@@ -645,7 +782,7 @@ private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String
 // ---------- 3. Alertas ----------
 
 @Composable
-private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> Unit) {
+private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap?, onClear: () -> Unit) {
     val pal = LocalPal.current
     var filter by remember { mutableStateOf<EventCategory?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -659,6 +796,8 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> U
                 }
             }
         }
+        // arriba, el coche (el mismo de Controles)
+        CarPicture(car, Modifier.fillMaxWidth().heightIn(max = 170.dp).aspectRatio(2.6f).padding(horizontal = 14.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Todas", filter == null) { filter = null }
             EventCategory.entries.forEach { c -> Pill(c.label, filter == c) { filter = c } }
@@ -781,56 +920,42 @@ private fun toCsv(events: List<VehicleEvent>): String {
 
 @Composable
 private fun SettingsScreen(
-    model: String, onModel: (String, Boolean) -> Unit, paint: String, onPaint: (String) -> Unit,
+    car: ImageBitmap?, carColor: String, onColor: (String) -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
     server: ServerSettings?, onRange: (String) -> Unit, onRoute: (String, String, Boolean) -> Unit,
 ) {
     val pal = LocalPal.current
     val context = LocalContext.current
-    var modelMenu by remember { mutableStateOf(false) }
     var accountDialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(Icons.Filled.Settings, "Ajustes")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
             Text("Personalización", color = pal.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
             Panel {
-                Box {
-                    Row(Modifier.fillMaxWidth().clickable { modelMenu = true }, verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(carImage(paint)), null, Modifier.size(width = 92.dp, height = 46.dp), contentScale = ContentScale.Fit)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Vehículo", color = pal.text, fontSize = 15.sp)
-                            Text(model, color = pal.muted, fontSize = 14.sp)
-                        }
-                        Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
-                    }
-                    DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
-                        DropdownMenuItem(text = { Text("Detectar automáticamente") }, onClick = { modelMenu = false; onModel(model, true) })
-                        listOf("Model S", "Model 3", "Model X", "Model Y", "Cybertruck").forEach { m ->
-                            DropdownMenuItem(text = { Text(m) }, onClick = { modelMenu = false; onModel(m, false) })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
+                Text("Vehículo", color = pal.text, fontSize = 15.sp)
+                Text("Model S · el mismo coche que Controles en el panel web", color = pal.muted, fontSize = 13.sp)
+                CarPicture(car, Modifier.fillMaxWidth().aspectRatio(2.08f).padding(vertical = 6.dp))
                 Text("Color del vehículo", color = pal.text, fontSize = 15.sp)
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Paints.forEach { (key, color) ->
-                        val selected = key == paint
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape)
-                                .background(if (key == "silver") Brush.linearGradient(listOf(Color(0xFFE4E6E9), Color(0xFF8C9096))) else Brush.linearGradient(listOf(color, color)))
-                                .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else pal.divider, CircleShape)
-                                .clickable { onPaint(key) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) Box(Modifier.size(20.dp).background(Red, CircleShape), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CarStyle.COLORS.forEach { (hex, name) ->
+                        val selected = hex == carColor
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(54.dp).clickable { onColor(hex) }) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(
+                                        if (hex.isEmpty()) Brush.linearGradient(listOf(Color(0xFFC8102E), Color(0xFF6E0006)))
+                                        else Brush.linearGradient(listOf(Color(android.graphics.Color.parseColor(hex)), Color(android.graphics.Color.parseColor(hex))))
+                                    )
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) Red else pal.divider, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Text(name, color = if (selected) pal.text else pal.muted, fontSize = 11.sp, maxLines = 1)
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("Tema de la app", color = pal.text, fontSize = 15.sp)
