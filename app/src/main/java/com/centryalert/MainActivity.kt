@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.viewinterop.AndroidView
@@ -526,7 +527,7 @@ private fun HomeScreen(
                     DropdownMenuItem(text = { Text("Desconectar de SentryEye") }, onClick = { menu = false; onUnlink() })
                 }
             }
-            Brand(22, Modifier.align(Alignment.Center))
+            Brand(26, Modifier.align(Alignment.Center))
             Box(Modifier.align(Alignment.CenterEnd).size(48.dp), contentAlignment = Alignment.Center) {
                 if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), color = pal.text, strokeWidth = 2.dp)
                 else IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Actualizar", tint = pal.text) }
@@ -536,6 +537,14 @@ private fun HomeScreen(
         // se adapta a cualquier pantalla: en móviles una columna; en tablets y plegables abiertos, dos
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
+            // el coche, integrado con la cabecera (sin recuadro), como en SentryAlert
+            val car3d: @Composable () -> Unit = {
+                Box(Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 1.62f)) {
+                    if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, Modifier.fillMaxSize())
+                    else CarPicture(car, Modifier.fillMaxSize().graphicsLayer(scaleX = 1.16f, scaleY = 1.16f))
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to pal.bg, .1f to Color.Transparent, .85f to Color.Transparent, 1f to pal.bg)))
+                }
+            }
             val hero: @Composable () -> Unit = {
                 if (error != null) {
                     Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
@@ -544,7 +553,7 @@ private fun HomeScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                 }
-                Panel(padding = 16.dp) {
+                Panel(padding = 20.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -571,30 +580,20 @@ private fun HomeScreen(
                         s.state == "offline" -> "Sin conexión" to Red
                         else -> s.state to pal.muted
                     }
-                    Row {
-                        Text(status, color = color, fontSize = 14.sp)
-                        val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp else null } ?: lastSync
-                        if (s != null && ref > 0 && !driving) Text(" · ${relative(ref, now)}", color = pal.muted, fontSize = 14.sp)
-                    }
-                    s?.place?.takeIf { it.isNotBlank() }?.let {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                            Icon(Icons.Filled.LocationOn, null, tint = pal.muted, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(it, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp else null } ?: lastSync
+                    Text(status + (if (s != null && ref > 0 && !driving) " · ${relative(ref, now)}" else ""), color = color, fontSize = 15.sp)
+                    Spacer(Modifier.height(18.dp))
+                    // batería a la izquierda y los km a la derecha del todo
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 8.dp).size(width = 28.dp, height = 15.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text("de autonomía", color = pal.muted, fontSize = 13.sp)
                         }
                     }
-                    val heroMod = Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 2.08f).padding(vertical = 6.dp)
-                    if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, heroMod)
-                    else CarPicture(car, heroMod)
-                    // batería y autonomía en la misma línea
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.size(width = 26.dp, height = 14.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(14.dp))
-                        Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.muted, fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     val level = (s?.batteryLevel ?: 0) / 100f
                     val barColor = if ((s?.batteryLevel ?: 100) < lowBattery) Yellow else Green
                     Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
@@ -605,60 +604,66 @@ private fun HomeScreen(
             val tiles: @Composable () -> Unit = {
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val (cTitle, cSub) = chargeText(s)
-                    Tile(Modifier.weight(1f).fillMaxHeight(), { Icon(Icons.Filled.Bolt, null, tint = Green, modifier = Modifier.size(26.dp)) }, cTitle, cSub)
+                    Tile(Modifier.weight(1f).fillMaxHeight(), {
+                        Icon(Icons.Filled.Bolt, null, tint = if (s?.isCharging == true) Green else pal.muted, modifier = Modifier.size(30.dp))
+                    }, cTitle, cSub)
                     val lockTitle = when (s?.locked) { true -> "Bloqueado"; false -> "Desbloqueado"; null -> "--" }
                     val lockSub = when (s?.doorsOpen) { true -> "Puertas abiertas"; false -> "Puertas cerradas"; null -> "Sin datos" }
                     Tile(Modifier.weight(1f).fillMaxHeight(), {
                         Icon(if (s?.locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, null,
-                            tint = if (s?.locked == false) Yellow else pal.text, modifier = Modifier.size(24.dp))
+                            tint = if (s?.locked == false) Yellow else pal.muted, modifier = Modifier.size(28.dp))
                     }, lockTitle, lockSub)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     // interior y exterior en el mismo recuadro
-                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
-                        Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.height(10.dp))
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(16.dp)) {
+                        Icon(Icons.Filled.Thermostat, null, tint = pal.text, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(12.dp))
                         Row {
                             Column(Modifier.weight(1f)) {
-                                Text(s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text(s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                                 Text("Interior", color = pal.muted, fontSize = 13.sp)
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text(s?.outsideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(s?.outsideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                                 Text("Exterior", color = pal.muted, fontSize = 13.sp)
                             }
                         }
                     }
-                    Tile(Modifier.weight(1f).fillMaxHeight(), { SentryIcon(s?.sentryMode == true, 26.dp) },
+                    Tile(Modifier.weight(1f).fillMaxHeight(), { SentryIcon(s?.sentryMode == true, 30.dp) },
                         s?.sentryLabel ?: when (s?.sentryMode) { true -> "Activado"; false -> "Desactivado"; null -> "--" }, "Centinela")
                 }
                 Spacer(Modifier.height(10.dp))
-                Panel {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.TireRepair, null, tint = pal.text, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Presión de los neumáticos", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(10.dp))
+                // presión: los valores en las cuatro esquinas y el coche en el centro
+                Panel(padding = 20.dp) {
+                    Text("Presión de neumáticos", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(14.dp))
                     val t = s?.tpms ?: emptyList()
-                    fun p(i: Int) = t.getOrNull(i)?.let { String.format(ES_LOCALE, "%.1f bar", it) } ?: "--"
-                    Row(Modifier.fillMaxWidth()) {
-                        TyreCell(Modifier.weight(1f), "Del. izq.", p(0)); TyreCell(Modifier.weight(1f), "Del. der.", p(1))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        TyreCell(Modifier.weight(1f), "Tras. izq.", p(2)); TyreCell(Modifier.weight(1f), "Tras. der.", p(3))
+                    fun p(i: Int) = t.getOrNull(i)?.let { String.format(ES_LOCALE, "%.1f bar", it) } ?: "-- bar"
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            TyreCell(Modifier, "Delantera izq.", p(0), Alignment.Start)
+                            Spacer(Modifier.height(22.dp))
+                            TyreCell(Modifier, "Trasera izq.", p(2), Alignment.Start)
+                        }
+                        Icon(Icons.Filled.DirectionsCar, null, tint = pal.muted.copy(alpha = .6f), modifier = Modifier.size(64.dp))
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            TyreCell(Modifier, "Delantera dcha.", p(1), Alignment.End)
+                            Spacer(Modifier.height(22.dp))
+                            TyreCell(Modifier, "Trasera dcha.", p(3), Alignment.End)
+                        }
                     }
                 }
             }
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
                 if (wide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Column(Modifier.weight(1.1f)) { hero() }
-                        Column(Modifier.weight(1f)) { tiles() }
+                        Column(Modifier.weight(1.1f)) { car3d(); hero() }
+                        Column(Modifier.weight(1f).padding(top = 12.dp)) { tiles() }
                     }
                 } else {
+                    car3d()
                     hero()
                     Spacer(Modifier.height(10.dp))
                     tiles()
@@ -760,22 +765,23 @@ private fun issueOf(s: VehicleSummary?, lowBattery: Int): String? = when {
 }
 
 @Composable
-private fun TyreCell(modifier: Modifier, label: String, value: String) {
+private fun TyreCell(modifier: Modifier, label: String, value: String, align: Alignment.Horizontal = Alignment.Start) {
     val pal = LocalPal.current
-    Column(modifier) {
-        Text(value, color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-        Text(label, color = pal.muted, fontSize = 12.sp)
+    Column(modifier, horizontalAlignment = align) {
+        Text(value, color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = pal.muted, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String, subtitle: String) {
     val pal = LocalPal.current
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(16.dp)) {
         icon()
-        Spacer(Modifier.height(10.dp))
-        Text(title, color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle, color = pal.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
