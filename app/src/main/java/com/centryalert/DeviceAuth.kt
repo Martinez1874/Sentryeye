@@ -78,14 +78,32 @@ object DeviceAuth {
 
     fun isPaired(context: Context) = serverUrl(context) != null && readToken(context) != null
 
-    /** "josephkarlsen.sytes.net" → "https://josephkarlsen.sytes.net" (sin barra final). */
+    /**
+     * "josephkarlsen.sytes.net" → "https://josephkarlsen.sytes.net".
+     * En casa también vale la IP del Synology sin https: "192.168.1.50:8787" → "http://192.168.1.50:8787".
+     * http:// solo se acepta con direcciones de la red local (nunca por Internet sin cifrar).
+     */
     fun normalizeUrl(raw: String): String {
         var u = raw.trim().trimEnd('/')
         if (u.isEmpty()) throw ApiException("bad_url", 0)
-        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) u = "https://$u"
+        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) {
+            val host = u.substringBefore('/').substringBefore(':')
+            u = (if (isLocal(host)) "http://" else "https://") + u
+        }
         val parsed = Uri.parse(u)
-        if (parsed.host.isNullOrBlank()) throw ApiException("bad_url", 0)
+        val host = parsed.host
+        if (host.isNullOrBlank()) throw ApiException("bad_url", 0)
+        if (parsed.scheme.equals("http", true) && !isLocal(host)) throw ApiException("http_public", 0)
         return u
+    }
+
+    /** IP privada (192.168.x.x, 10.x.x.x, 172.16-31.x.x), nombre .local o localhost. */
+    fun isLocal(host: String): Boolean {
+        val h = host.lowercase()
+        if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan")) return true
+        val p = h.split('.').mapNotNull { it.toIntOrNull() }
+        if (p.size != 4) return false
+        return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && p[1] in 16..31) || p[0] == 127
     }
 
     // ---------- HTTP ----------
@@ -203,7 +221,8 @@ object DeviceAuth {
 
     /** Explicación en español de los errores. */
     fun describeError(error: Throwable): String = when ((error as? ApiException)?.code) {
-        "bad_url" -> "La dirección del servidor no es válida. Ejemplo: https://tu-dominio.com"
+        "bad_url" -> "La dirección del servidor no es válida. Ejemplo: https://tu-dominio.com o, en casa, 192.168.1.50:8787"
+        "http_public" -> "Sin https solo se puede conectar por la IP de casa (192.168.x.x). Por Internet usa https://tu-dominio."
         "bad_token" -> "El token no es válido. Cópialo del panel web: Servidor → «Vincular la app» (si lo regeneraste, usa el nuevo)."
         "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye 1.0.0."
         "tesla_not_linked" -> "Esta app no está vinculada a tu servidor SentryEye."

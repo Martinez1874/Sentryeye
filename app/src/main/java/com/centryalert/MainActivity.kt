@@ -1161,7 +1161,7 @@ private fun PairDialog(
             Column {
                 Text("Los datos están en SentryEye → Servidor → «Vincular la app».", fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(url, onUrl, label = { Text("Dirección del servidor") }, placeholder = { Text("https://tu-dominio.com") },
+                OutlinedTextField(url, onUrl, label = { Text("Dirección del servidor") }, placeholder = { Text("https://tu-dominio.com o 192.168.1.50:8787") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(token, onToken, label = { Text("Token de la app") }, singleLine = true,
