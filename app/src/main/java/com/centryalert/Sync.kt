@@ -89,10 +89,10 @@ object VehicleSync {
      * Los avisos los detecta SentryEye (en tiempo real con la telemetría); la app los guarda en el historial y
      * notifica los que el servidor marca para la app (Ajustes → Alertas → columna App).
      */
-    suspend fun run(context: Context, force: Boolean): VehicleSummary = mutex.withLock {
+    suspend fun run(context: Context, force: Boolean, foreground: Boolean = false): VehicleSummary = mutex.withLock {
         withContext(Dispatchers.IO) {
             val store = Store(context)
-            val current = DeviceAuth.fetchSummary(context, force)
+            val current = DeviceAuth.fetchSummary(context, force, foreground)
             runCatching { DeviceAuth.fetchSettings(context) }.getOrNull()?.let { store.serverSettingsRaw = it.toString() }
             serverEvents(context, store)
             if (System.currentTimeMillis() - store.lastReconcile > 10 * 60_000L) runCatching { reconcile(context) }

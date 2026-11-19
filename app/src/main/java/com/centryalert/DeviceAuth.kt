@@ -154,9 +154,10 @@ object DeviceAuth {
     }
 
     /** Estado actual del coche según SentryEye. */
-    fun fetchSummary(context: Context, @Suppress("UNUSED_PARAMETER") force: Boolean = false): VehicleSummary {
+    fun fetchSummary(context: Context, @Suppress("UNUSED_PARAMETER") force: Boolean = false, foreground: Boolean = false): VehicleSummary {
         val (url, token) = auth(context)
-        return VehicleSummary.fromJson(get("$url/api/v1/summary", token))
+        // fg=1: la app está abierta en pantalla (el servidor puede reactivar la telemetría si la había borrado)
+        return VehicleSummary.fromJson(get("$url/api/v1/summary" + if (foreground) "?fg=1" else "", token))
     }
 
     /** Avisos que SentryEye ha detectado con id mayor que [after] (del más antiguo al más nuevo). */

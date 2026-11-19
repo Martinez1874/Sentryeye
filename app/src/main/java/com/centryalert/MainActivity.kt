@@ -195,7 +195,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         scope.launch {
             refreshing = true
             try {
-                val s = VehicleSync.run(context, force)
+                val s = VehicleSync.run(context, force, foreground = true)
                 summary = s
                 server = store.serverSettings
                 if (VehicleSync.carChanged) {
