@@ -336,6 +336,17 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                 "Inicio" -> HomeScreen(
                                     summary, model, car, DeviceAuth.serverUrl(context), lastSync, now, error, needsRelink, refreshing, lowBattery,
                                     permsMissing = perms.any { it.required && !it.ok }, onPerms = { permDialog = true },
+                                    onActivate = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { DeviceAuth.activateTelemetry(context) }
+                                                Toast.makeText(context, "Telemetría activada: el coche enviará datos cuando esté despierto", Toast.LENGTH_LONG).show()
+                                                refresh(force = true)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
@@ -547,7 +558,7 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 @Composable
 private fun HomeScreen(
     s: VehicleSummary?, model: String, car: ImageBitmap?, serverUrl: String?, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
-    refreshing: Boolean, lowBattery: Int, permsMissing: Boolean, onPerms: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
+    refreshing: Boolean, lowBattery: Int, permsMissing: Boolean, onPerms: () -> Unit, onActivate: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
     var menu by remember { mutableStateOf(false) }
@@ -595,6 +606,24 @@ private fun HomeScreen(
                             }
                             Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                         }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (s?.telemetry == "deleted") {
+                    // telemetría borrada para que el coche duerma: solo se activa si tú lo pides
+                    Panel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Bedtime, null, tint = pal.muted, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Telemetría en reposo", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text("El coche duerme y no envía datos. Actívala antes de conducir o de poner el Centinela.",
+                                    color = pal.muted, fontSize = 13.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = onActivate, colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Text("Activar telemetría") }
                     }
                     Spacer(Modifier.height(10.dp))
                 }

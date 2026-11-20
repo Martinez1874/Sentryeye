@@ -166,6 +166,28 @@ object DeviceAuth {
         return get("$url/api/v1/events?after=$after", token).optJSONArray("events") ?: JSONArray()
     }
 
+    /** Botón «Activar telemetría»: el servidor la vuelve a poner en el coche (no lo despierta). */
+    fun activateTelemetry(context: Context) {
+        val (url, token) = auth(context)
+        val c = (URL("$url/api/v1/telemetry").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 30000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("User-Agent", "SentryEye-Android-Nativa")
+        }
+        try {
+            c.outputStream.use { it.write("{}".toByteArray()) }
+            val code = c.responseCode
+            if (code == 401) throw ApiException("bad_token", code)
+            if (code !in 200..299) throw ApiException("http_$code", code)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     /** Borra avisos también en el servidor: uno (id) o todos. */
     fun deleteEvents(context: Context, id: Long? = null) {
         val (url, token) = auth(context)
