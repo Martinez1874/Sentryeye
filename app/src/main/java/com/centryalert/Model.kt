@@ -33,6 +33,17 @@ data class VehicleSummary(
     val shiftState: String?,
     val latitude: Double?,
     val longitude: Double?,
+    val rangeMode: String? = null,
+    val rangeKind: String? = null,
+    val tpms: List<Double?> = emptyList(),
+    val chargePowerKw: Double? = null,
+    val sentryLabel: String? = null,
+    val odometerKm: Int? = null,
+    val place: String? = null,
+    val tempSet: Double? = null,
+    val version: String? = null,
+    val speedKmh: Double? = null,
+    val telemetry: String? = null,
 ) {
     val isCharging get() = chargingState == "Charging" || chargingState == "Starting"
 
@@ -48,6 +59,12 @@ data class VehicleSummary(
         put("inside_temp", insideTemp ?: JSONObject.NULL); put("outside_temp", outsideTemp ?: JSONObject.NULL)
         put("climate_on", climateOn ?: JSONObject.NULL); put("shift_state", shiftState ?: JSONObject.NULL)
         put("latitude", latitude ?: JSONObject.NULL); put("longitude", longitude ?: JSONObject.NULL)
+        put("range_mode", rangeMode ?: JSONObject.NULL); put("range_kind", rangeKind ?: JSONObject.NULL)
+        put("tpms_bar", JSONArray().apply { tpms.forEach { put(it ?: JSONObject.NULL) } })
+        put("charge_power_kw", chargePowerKw ?: JSONObject.NULL); put("sentry_label", sentryLabel ?: JSONObject.NULL)
+        put("odometer_km", odometerKm ?: JSONObject.NULL); put("place", place ?: JSONObject.NULL)
+        put("temp_set", tempSet ?: JSONObject.NULL); put("version", version ?: JSONObject.NULL)
+        put("speed_kmh", speedKmh ?: JSONObject.NULL); put("telemetry", telemetry ?: JSONObject.NULL)
     }
 
     companion object {
@@ -66,11 +83,17 @@ data class VehicleSummary(
             frunkOpen = o.bool("frunk_open"), windowsOpen = o.bool("windows_open"), sentryMode = o.bool("sentry_mode"),
             insideTemp = o.dbl("inside_temp"), outsideTemp = o.dbl("outside_temp"), climateOn = o.bool("climate_on"),
             shiftState = o.str("shift_state"), latitude = o.dbl("latitude"), longitude = o.dbl("longitude"),
+            rangeMode = o.str("range_mode"), rangeKind = o.str("range_kind"),
+            tpms = o.optJSONArray("tpms_bar")?.let { a -> (0 until a.length()).map { if (a.isNull(it)) null else a.optDouble(it).takeIf { v -> !v.isNaN() } } } ?: emptyList(),
+            chargePowerKw = o.dbl("charge_power_kw"), sentryLabel = o.str("sentry_label"), odometerKm = o.int("odometer_km"),
+            place = o.str("place"), tempSet = o.dbl("temp_set"), version = o.str("version"), speedKmh = o.dbl("speed_kmh"), telemetry = o.str("telemetry"),
         )
     }
 }
 
-enum class EventCategory(val label: String) { SECURITY("Seguridad"), CHARGING("Carga"), BATTERY("Batería") }
+enum class EventCategory(val label: String) {
+    SECURITY("Seguridad"), CAR("Coche"), CHARGING("Carga"), BATTERY("Batería"), CAMERAS("Cámaras"), SYSTEM("Sistema")
+}
 
 enum class EventKind(val category: EventCategory) {
     CHARGE_STARTED(EventCategory.CHARGING), CHARGE_COMPLETE(EventCategory.CHARGING), CHARGE_STOPPED(EventCategory.CHARGING),
@@ -78,6 +101,52 @@ enum class EventKind(val category: EventCategory) {
     LOCKED(EventCategory.SECURITY), UNLOCKED(EventCategory.SECURITY), DOOR_OPEN(EventCategory.SECURITY),
     TRUNK_OPEN(EventCategory.SECURITY), SENTRY_ON(EventCategory.SECURITY), SENTRY_OFF(EventCategory.SECURITY),
     ALARM(EventCategory.SECURITY), LOCATION(EventCategory.SECURITY), LOW_BATTERY(EventCategory.BATTERY),
+    CAR_ALERT(EventCategory.CAR), USE(EventCategory.CAR), CONNECTION(EventCategory.SYSTEM), SYSTEM_MSG(EventCategory.SYSTEM),
+    CAMERA(EventCategory.CAMERAS);
+
+    companion object {
+        private val CAMERA_TYPES = setOf("CLIP_SENTRY", "CLIP_DASHCAM", "UPLOAD_DONE", "BOX_ONLINE", "BOX_OFFLINE", "BOX_TEMP",
+            "BOX_LOW_STORAGE", "BOX_DISK", "BOX_ERROR", "SEND_ERROR")
+
+        /** Tipo y categoría de un aviso de SentryEye → icono y filtro de la app. */
+        fun fromServer(type: String, category: String): EventKind = when {
+            type in CAMERA_TYPES -> CAMERA
+            type == "LOCKED" -> LOCKED
+            type == "UNLOCKED" -> UNLOCKED
+            type == "SENTRY_ARMED" -> SENTRY_ON
+            type.startsWith("SENTRY_OFF") || type == "SENTRY_IDLE" -> SENTRY_OFF
+            type == "LOW_BATTERY" -> LOW_BATTERY
+            type.contains("CHARGE_DOOR") -> USE
+            type.contains("CHARG") && (type.contains("COMPLETE") || type.contains("DONE")) -> CHARGE_COMPLETE
+            type.contains("CHARG") && type.contains("STOP") -> CHARGE_STOPPED
+            type.contains("CHARG") -> CHARGE_STARTED
+            category == "amenaza" -> ALARM
+            category == "centinela" -> ALARM
+            category == "alerta_coche" -> CAR_ALERT
+            category == "conexion" -> CONNECTION
+            category == "uso" -> USE
+            else -> SYSTEM_MSG
+        }
+    }
+}
+
+/** Ajustes compartidos con el servidor (Ajustes → Alertas y Autonomía en SentryEye). */
+data class AlertRoute(val key: String, val name: String, val group: String, val channels: Map<String, Boolean>)
+
+data class ServerSettings(val rangeMode: String, val channels: List<Pair<String, String>>, val alerts: List<AlertRoute>) {
+    companion object {
+        fun fromJson(o: JSONObject): ServerSettings {
+            val ch = o.optJSONArray("channels")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { c -> c.optString("key") to c.optString("name") } } }
+                ?: listOf("app" to "App", "telegram" to "Telegram", "whatsapp" to "WhatsApp", "call" to "Llamada")
+            val al = o.optJSONArray("alerts")?.let { a ->
+                (0 until a.length()).map { i ->
+                    val r = a.getJSONObject(i)
+                    AlertRoute(r.optString("key"), r.optString("name"), r.optString("group"), ch.associate { (k, _) -> k to r.optBoolean(k) })
+                }
+            } ?: emptyList()
+            return ServerSettings(o.optString("range_mode", "typical"), ch, al)
+        }
+    }
 }
 
 data class VehicleEvent(val id: Long, val kind: EventKind, val title: String, val description: String, val time: Long) {
@@ -166,6 +235,26 @@ class Store(context: Context) {
         get() = prefs.getLong("last_sync", 0)
         set(v) = prefs.edit().putLong("last_sync", v).apply()
 
+    /** Último aviso de SentryEye ya visto (-1 = recién vinculado). */
+    var lastServerEvent: Long
+        get() = prefs.getLong("last_server_event", -1)
+        set(v) = prefs.edit().putLong("last_server_event", v).apply()
+
+    /** Alarmas como una llamada (pantalla completa con el móvil bloqueado). */
+    var callAlerts: Boolean
+        get() = prefs.getBoolean("call_alerts", true)
+        set(v) = prefs.edit().putBoolean("call_alerts", v).apply()
+
+    var lastReconcile: Long
+        get() = prefs.getLong("last_reconcile", 0)
+        set(v) = prefs.edit().putLong("last_reconcile", v).apply()
+
+    var serverSettingsRaw: String?
+        get() = prefs.getString("server_settings", null)
+        set(v) = prefs.edit().putString("server_settings", v).apply()
+    val serverSettings: ServerSettings?
+        get() = serverSettingsRaw?.let { runCatching { ServerSettings.fromJson(JSONObject(it)) }.getOrNull() }
+
     fun alertEnabled(c: EventCategory) = prefs.getBoolean("alert_${c.name}", true)
     fun setAlertEnabled(c: EventCategory, v: Boolean) = prefs.edit().putBoolean("alert_${c.name}", v).apply()
 
@@ -182,7 +271,7 @@ class Store(context: Context) {
             prefs.edit().putString("events", arr.toString()).apply()
         }
 
-    fun clearVehicleData() = prefs.edit().remove("snapshot").remove("events").remove("last_sync").apply()
+    fun clearVehicleData() = prefs.edit().remove("snapshot").remove("events").remove("last_sync").remove("last_server_event").apply()
 
     companion object { const val MAX_EVENTS = 300 }
 }

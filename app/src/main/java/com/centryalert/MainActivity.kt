@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +45,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.compose.BackHandler
+import android.annotation.SuppressLint
+import android.media.PlaybackParams
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.VideoView
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,9 +87,10 @@ data class Palette(
     val divider: Color, val nav: Color, val dark: Boolean,
 )
 
+// los mismos tonos que SentryAlert
 private val DarkPalette = Palette(
-    bg = Color(0xFF070708), panel = Color(0xFF16171A), chip = Color(0xFF26272B), text = Color.White,
-    muted = Color(0xFF9A9CA2), divider = Color(0xFF26272B), nav = Color(0xFF0E0F11), dark = true,
+    bg = Color(0xFF161819), panel = Color(0xFF1F2125), chip = Color(0xFF2C2E33), text = Color.White,
+    muted = Color(0xFF9A9CA2), divider = Color(0xFF2A2C30), nav = Color(0xFF1C1D21), dark = true,
 )
 private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
@@ -119,7 +138,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.data?.scheme == "sentryalert") oauthResult = intent.data
+        if (intent?.data?.scheme in setOf("sentryeye", "sentryalert")) oauthResult = intent?.data
         intent?.getStringExtra("open_tab")?.let { requestedTab = it }
     }
 }
@@ -132,7 +151,25 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     val store = remember { Store(context) }
     val scope = rememberCoroutineScope()
 
-    var linked by remember { mutableStateOf(store.linked) }
+    var linked by remember { mutableStateOf(store.linked && DeviceAuth.isPaired(context)) }
+    var pairDialog by remember { mutableStateOf(false) }
+    var server by remember { mutableStateOf(store.serverSettings) }
+    var car by remember { mutableStateOf(CarStyle.cached(context)?.asImageBitmap()) }
+    var carColor by remember { mutableStateOf(CarStyle.color(context)) }
+    var permTick by remember { mutableIntStateOf(0) }
+    var permDialog by remember { mutableStateOf(false) }
+    var callAlerts by remember { mutableStateOf(store.callAlerts) }
+    val perms = remember(permTick) { Permissions.items(context) }
+    // al volver de los ajustes del móvil se vuelven a comprobar los permisos
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) permTick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
+    var pairToken by remember { mutableStateOf("") }
+    var pairFp by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
     var events by remember { mutableStateOf(store.events) }
     var lastSync by remember { mutableLongStateOf(store.lastSync) }
@@ -159,8 +196,14 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         scope.launch {
             refreshing = true
             try {
-                val s = VehicleSync.run(context, force)
+                val s = VehicleSync.run(context, force, foreground = true)
                 summary = s
+                server = store.serverSettings
+                if (VehicleSync.carChanged) {
+                    VehicleSync.carChanged = false
+                    car = withContext(Dispatchers.IO) { CarStyle.cached(context)?.asImageBitmap() }
+                    carColor = CarStyle.color(context)
+                }
                 if (store.modelFromCar) { model = s.model; store.model = s.model }
                 events = store.events
                 lastSync = store.lastSync
@@ -170,8 +213,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
             } catch (e: Exception) {
                 val code = (e as? DeviceAuth.ApiException)?.code
                 when (code) {
-                    "tesla_not_linked", "device_auth_required" -> { linked = false; store.linked = false; SyncWorker.cancel(context) }
-                    "tesla_reauth_required", "tesla_scope_missing" -> needsRelink = true
+                    "tesla_not_linked" -> { linked = false; store.linked = false; SyncWorker.cancel(context) }
+                    "bad_token" -> needsRelink = true
                 }
                 error = DeviceAuth.describeError(e)
             } finally {
@@ -180,15 +223,27 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
-    fun startLink() {
+    fun startLink() { pairDialog = true }
+
+    fun connect() {
         if (linking) return
         scope.launch {
             linking = true
             try {
-                val url = withContext(Dispatchers.IO) { DeviceAuth.startTeslaAuthorization(context) }
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                val pinned = withContext(Dispatchers.IO) { DeviceAuth.pair(context, pairUrl, pairToken, pairFp) }
+                pairFp = ""
+                store.clearVehicleData()
+                store.linked = true
+                linked = true; needsRelink = false; pairDialog = false; pairToken = ""; tab = "Inicio"
+                SyncWorker.schedule(context)
+                AlertService.start(context)
+                askNotificationPermission()
+                permDialog = true          // lo que hace falta para que las alertas salgan siempre
+                Toast.makeText(context, if (pinned != null) "Conectada con tu servidor SentryEye. Certificado propio fijado: " +
+                    Net.pretty(pinned).take(23) + "…" else "Conectada con tu servidor SentryEye", Toast.LENGTH_LONG).show()
+                refresh(force = true)
             } catch (e: Exception) {
-                Toast.makeText(context, e.message ?: "No se pudo iniciar la conexión con Tesla", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
             } finally {
                 linking = false
             }
@@ -197,6 +252,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 
     fun unlink() {
         scope.launch {
+            AlertService.stop(context)
             runCatching { withContext(Dispatchers.IO) { DeviceAuth.unlinkTesla(context) } }
             SyncWorker.cancel(context)
             store.linked = false
@@ -206,26 +262,69 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
 
     // Auto-connect as soon as Tesla redirects back after the owner authorizes.
+    /** Color del coche: se guarda en el servidor (Controles → Personalizar) y se ve en los dos sitios. */
+    fun setCarColor(hex: String) {
+        val before = carColor
+        carColor = hex
+        scope.launch {
+            try {
+                val (url, token) = DeviceAuth.credentials(context) ?: return@launch
+                val bmp = withContext(Dispatchers.IO) { CarStyle.setColor(context, url, token, hex) }
+                if (bmp != null) car = bmp.asImageBitmap()
+            } catch (e: Exception) {
+                carColor = before
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Borrar en la app = borrar en el servidor (y al revés: lo que se borra allí desaparece aquí). */
+    fun deleteOnServer(id: Long?) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { DeviceAuth.deleteEvents(context, id) }
+                store.events = if (id == null) emptyList() else store.events.filter { it.id != id }
+                events = store.events
+            } catch (e: Exception) {
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Cambia un ajuste compartido: se ve al momento y se guarda en el servidor (Ajustes del panel web). */
+    fun saveServer(body: org.json.JSONObject, optimistic: ServerSettings?) {
+        if (optimistic != null) server = optimistic
+        scope.launch {
+            try {
+                val j = withContext(Dispatchers.IO) { DeviceAuth.saveSettings(context, body) }
+                store.serverSettingsRaw = j.toString(); server = store.serverSettings
+                if (body.has("range_mode")) refresh(force = true)
+            } catch (e: Exception) {
+                server = store.serverSettings
+                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // Enlace de SentryEye (Servidor → «Vincular la app»): sentryeye://pair?url=…&token=…&fp=… (fp: huella del certificado)
     LaunchedEffect(oauthResult) {
         val uri = oauthResult ?: return@LaunchedEffect
-        if (uri.getQueryParameter("result") == "success") {
-            store.linked = true
-            linked = true
-            tab = "Inicio"
-            SyncWorker.schedule(context)
-            askNotificationPermission()
-            Toast.makeText(context, "Cuenta Tesla vinculada. Conectando con tu vehículo…", Toast.LENGTH_SHORT).show()
-            refresh(force = true)
-        } else {
-            val reason = uri.getQueryParameter("reason")
-            Toast.makeText(context, "No se pudo vincular la cuenta Tesla" + (reason?.let { " ($it)" } ?: ""), Toast.LENGTH_LONG).show()
+        if (uri.host == "pair") {
+            uri.getQueryParameter("url")?.let { pairUrl = it }
+            uri.getQueryParameter("token")?.let { pairToken = it }
+            pairFp = uri.getQueryParameter("fp") ?: ""
+            if (pairUrl.isNotBlank() && pairToken.isNotBlank()) connect() else pairDialog = true
         }
         onOAuthHandled()
     }
     LaunchedEffect(requestedTab) { requestedTab?.let { if (it in Tabs) tab = it; onTabHandled() } }
     LaunchedEffect(Unit) {
-        if (linked) { SyncWorker.schedule(context); refresh(force = false) }
-        while (true) { delay(30_000); now = System.currentTimeMillis() }
+        if (linked) { SyncWorker.schedule(context); AlertService.start(context); refresh(force = false) }
+        var n = 0
+        while (true) {
+            delay(30_000); now = System.currentTimeMillis()
+            if (linked && ++n % 2 == 0) refresh(force = false)   // con la app abierta, cada minuto
+        }
     }
 
     val pal = when (theme) { "light" -> LightPalette; "auto" -> if (isSystemInDarkTheme()) DarkPalette else LightPalette; else -> DarkPalette }
@@ -239,25 +338,49 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                         Box(Modifier.weight(1f)) {
                             when (tab) {
                                 "Inicio" -> HomeScreen(
-                                    summary, model, paint, lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    summary, model, car, DeviceAuth.serverUrl(context), lastSync, now, error, needsRelink, refreshing, lowBattery,
+                                    permsMissing = perms.any { it.required && !it.ok }, onPerms = { permDialog = true },
+                                    onActivate = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { DeviceAuth.activateTelemetry(context) }
+                                                Toast.makeText(context, "Telemetría activada: el coche enviará datos cuando esté despierto", Toast.LENGTH_LONG).show()
+                                                refresh(force = true)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
                                     onRefresh = { refresh(force = true) }, onRelink = ::startLink,
                                     onInfo = { showInfo = true }, onUnlink = ::unlink,
                                 )
-                                "Alertas" -> AlertsScreen(events, now, onClear = { store.events = emptyList(); events = emptyList() })
+                                "Alertas" -> AlertsScreen(events, now, car,
+                                    onClear = { deleteOnServer(null) },
+                                    onDelete = { e -> deleteOnServer(e.id) })
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
-                                    model = model, onModel = { m, auto -> store.modelFromCar = auto; val v = if (auto) summary?.model ?: m else m; model = v; store.model = v },
-                                    paint = paint, onPaint = { paint = it; store.paint = it },
+                                    car = car, carColor = carColor, onColor = ::setCarColor,
+                                    callAlerts = callAlerts, onCallAlerts = { callAlerts = it; store.callAlerts = it },
+                                    permsOk = perms.none { it.required && !it.ok }, onPerms = { permDialog = true },
                                     theme = theme, onTheme = { theme = it; store.theme = it },
                                     connected = !needsRelink, onRelink = ::startLink, onUnlink = ::unlink,
-                                    toggles = alertToggles, onToggle = { c, v -> store.setAlertEnabled(c, v); alertToggles = alertToggles + (c to v); if (v) askNotificationPermission() },
-                                    lowBattery = lowBattery, onLowBattery = { lowBattery = it; store.lowBattery = it },
+                                    server = server,
+                                    onRange = { m -> saveServer(org.json.JSONObject().put("range_mode", m), server?.copy(rangeMode = m)) },
+                                    onRoute = { key, ch, v ->
+                                        if (v && ch == "app") askNotificationPermission()
+                                        val cur = server?.alerts?.firstOrNull { it.key == key } ?: return@SettingsScreen
+                                        val chans = cur.channels + (ch to v)
+                                        val body = org.json.JSONObject().put("alerts", org.json.JSONObject().put(key, org.json.JSONObject(chans)))
+                                        saveServer(body, server?.copy(alerts = server!!.alerts.map { if (it.key == key) it.copy(channels = chans) else it }))
+                                    },
                                 )
                             }
                         }
                         BottomNav(tab) { tab = it }
                     }
                 }
+                if (permDialog) PermsDialog(perms, onOpen = { k -> Permissions.open(context, k) }) { permDialog = false }
+                if (pairDialog) PairDialog(pairUrl, { pairUrl = it }, pairToken, { pairToken = it }, linking, ::connect) { pairDialog = false }
                 if (showInfo) InfoDialog { showInfo = false }
             }
         }
@@ -269,8 +392,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 @Composable
 private fun Brand(size: Int, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text("Centry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
-        Text("Alert", color = Red, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+        Text("Sentry", color = LocalPal.current.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+        Text("Eye", color = Red, fontSize = size.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
     }
 }
 
@@ -397,9 +520,9 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
                 textAlign = TextAlign.Center, lineHeight = 24.sp,
             )
             Spacer(Modifier.height(22.dp))
-            Feature(Icons.Outlined.NotificationsActive, "Alertas del vehículo", "Estado, seguridad y batería")
+            Feature(Icons.Outlined.NotificationsActive, "Alertas de tu servidor", "Las mismas que configuras en SentryEye")
             Feature(Icons.Outlined.Bolt, "Carga y energía", "Inicio, fin y progreso de carga")
-            Feature(Icons.Filled.BarChart, "Estado en tiempo real", "Batería, autonomía y ubicación")
+            Feature(Icons.Filled.BarChart, "Estado del coche", "Batería, autonomía, temperaturas y neumáticos")
             Spacer(Modifier.height(22.dp))
             Button(
                 onClick = onLink, enabled = !linking,
@@ -407,7 +530,7 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(54.dp),
             ) {
                 if (linking) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-                else Text("Vincular cuenta Tesla", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                else Text("Conectar con SentryEye", fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(14.dp))
             Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onInfo).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -438,8 +561,8 @@ private fun Feature(icon: ImageVector, title: String, subtitle: String) {
 
 @Composable
 private fun HomeScreen(
-    s: VehicleSummary?, model: String, paint: String, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
-    refreshing: Boolean, lowBattery: Int, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
+    s: VehicleSummary?, model: String, car: ImageBitmap?, serverUrl: String?, lastSync: Long, now: Long, error: String?, needsRelink: Boolean,
+    refreshing: Boolean, lowBattery: Int, permsMissing: Boolean, onPerms: () -> Unit, onActivate: () -> Unit, onRefresh: () -> Unit, onRelink: () -> Unit, onInfo: () -> Unit, onUnlink: () -> Unit,
 ) {
     val pal = LocalPal.current
     var menu by remember { mutableStateOf(false) }
@@ -450,91 +573,224 @@ private fun HomeScreen(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Actualizar ahora") }, onClick = { menu = false; onRefresh() })
                     DropdownMenuItem(text = { Text("Más información") }, onClick = { menu = false; onInfo() })
-                    DropdownMenuItem(text = { Text("Desvincular cuenta Tesla") }, onClick = { menu = false; onUnlink() })
+                    DropdownMenuItem(text = { Text("Desconectar de SentryEye") }, onClick = { menu = false; onUnlink() })
                 }
             }
-            Brand(22, Modifier.align(Alignment.Center))
+            Brand(26, Modifier.align(Alignment.Center))
             Box(Modifier.align(Alignment.CenterEnd).size(48.dp), contentAlignment = Alignment.Center) {
                 if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), color = pal.text, strokeWidth = 2.dp)
                 else IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Actualizar", tint = pal.text) }
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (error != null) item {
-                Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
-                    Text(error, color = pal.text, fontSize = 14.sp)
-                    if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
+        val driving = s != null && (s.state == "driving" || s.shiftState in setOf("D", "R", "N"))
+        // se adapta a cualquier pantalla: en móviles una columna; en tablets y plegables abiertos, dos
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 600.dp
+            // el coche, integrado con la cabecera (sin recuadro), como en SentryAlert
+            val car3d: @Composable () -> Unit = {
+                // centrado, entero (sin recortar) y fundido con el fondo por los cuatro lados
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(if (driving) 1.71f else 2.08f), contentAlignment = Alignment.Center) {
+                        if (driving && serverUrl != null) DriveVideo(serverUrl, s?.speedKmh ?: 0.0, Modifier.fillMaxSize())
+                        else CarPicture(car, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to pal.bg, .12f to Color.Transparent, .8f to Color.Transparent, 1f to pal.bg)))
+                        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to pal.bg, .08f to Color.Transparent, .92f to Color.Transparent, 1f to pal.bg)))
+                    }
                 }
             }
-            item {
-                Panel(padding = 16.dp) {
-                    Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            val hero: @Composable () -> Unit = {
+                if (permsMissing) {
+                    Panel(Modifier.border(1.dp, Red, RoundedCornerShape(14.dp)).clickable(onClick = onPerms)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.NotificationsOff, null, tint = Red, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Faltan permisos para las alertas", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text("Toca para que salgan siempre, con la app cerrada y el móvil bloqueado", color = pal.muted, fontSize = 13.sp)
+                            }
+                            Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (s?.telemetry == "deleted") {
+                    // telemetría borrada para que el coche duerma: solo se activa si tú lo pides
+                    Panel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Bedtime, null, tint = pal.muted, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Telemetría en reposo", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text("El coche duerme y no envía datos. Actívala antes de conducir o de poner el Centinela.",
+                                    color = pal.muted, fontSize = 13.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = onActivate, colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Text("Activar telemetría") }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (error != null) {
+                    Panel(Modifier.border(1.dp, Red.copy(alpha = .6f), RoundedCornerShape(14.dp))) {
+                        Text(error, color = pal.text, fontSize = 14.sp)
+                        if (needsRelink) TextButton(onClick = onRelink, contentPadding = PaddingValues(0.dp)) { Text("Vincular de nuevo", color = Red) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Panel(padding = 20.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(s?.name?.takeIf { it.isNotBlank() } ?: model, color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    }
                     val (status, color) = when {
                         s == null && refreshing -> "Conectando…" to pal.muted
                         s == null -> "Sin datos todavía" to pal.muted
+                        driving -> ("En marcha" + (s.speedKmh?.let { " · ${it.toInt()} km/h" } ?: "")) to Green
+                        s.state == "charging" -> "Cargando" to Green
                         s.state == "online" -> "Conectado" to Green
                         s.state == "asleep" -> "En reposo" to Yellow
                         s.state == "offline" -> "Sin conexión" to Red
                         else -> s.state to pal.muted
                     }
-                    Row {
-                        Text(status, color = color, fontSize = 14.sp)
-                        val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp * 1000 else null } ?: lastSync
-                        if (s != null && ref > 0) Text(" · ${relative(ref, now)}", color = pal.muted, fontSize = 14.sp)
-                    }
-                    Image(
-                        painterResource(carImage(paint)), model,
-                        Modifier.fillMaxWidth().aspectRatio(1.97f).padding(vertical = 6.dp), contentScale = ContentScale.Fit,
-                    )
+                    val ref = s?.let { if (!it.live && it.dataTimestamp != null) it.dataTimestamp else null } ?: lastSync
+                    Text(status + (if (s != null && ref > 0 && !driving) " · ${relative(ref, now)}" else ""), color = color, fontSize = 15.sp)
+                    Spacer(Modifier.height(18.dp))
+                    // batería a la izquierda y los km a la derecha del todo
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 7.dp).size(width = 26.dp, height = 14.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        BatteryGlyph(s?.batteryLevel, pal.text, Modifier.padding(bottom = 8.dp).size(width = 28.dp, height = 15.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(s?.batteryLevel?.let { "$it %" } ?: "-- %", color = pal.text, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text("de autonomía", color = pal.muted, fontSize = 12.sp)
+                            Text(s?.rangeKm?.let { "$it km" } ?: "-- km", color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text("de autonomía", color = pal.muted, fontSize = 13.sp)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     val level = (s?.batteryLevel ?: 0) / 100f
                     val barColor = if ((s?.batteryLevel ?: 100) < lowBattery) Yellow else Green
-                    Box(Modifier.fillMaxWidth(0.58f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
+                    Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(pal.chip)) {
                         Box(Modifier.fillMaxWidth(level).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(barColor))
                     }
                 }
             }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val tiles: @Composable () -> Unit = {
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val (cTitle, cSub) = chargeText(s)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.Bolt, null, tint = Green, modifier = Modifier.size(26.dp)) }, cTitle, cSub)
+                    Tile(Modifier.weight(1f).fillMaxHeight(), {
+                        Icon(Icons.Filled.Bolt, null, tint = if (s?.isCharging == true) Green else pal.muted, modifier = Modifier.size(30.dp))
+                    }, cTitle, cSub)
                     val lockTitle = when (s?.locked) { true -> "Bloqueado"; false -> "Desbloqueado"; null -> "--" }
                     val lockSub = when (s?.doorsOpen) { true -> "Puertas abiertas"; false -> "Puertas cerradas"; null -> "Sin datos" }
-                    Tile(Modifier.weight(1f), {
+                    Tile(Modifier.weight(1f).fillMaxHeight(), {
                         Icon(if (s?.locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, null,
-                            tint = if (s?.locked == false) Yellow else pal.text, modifier = Modifier.size(24.dp))
+                            tint = if (s?.locked == false) Yellow else pal.muted, modifier = Modifier.size(28.dp))
                     }, lockTitle, lockSub)
                 }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Tile(Modifier.weight(1f), { Icon(Icons.Outlined.Thermostat, null, tint = pal.text, modifier = Modifier.size(24.dp)) },
-                        s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", "Interior")
-                    val issue = issueOf(s, lowBattery)
-                    Tile(Modifier.weight(1f), { Icon(Icons.Filled.DirectionsCar, null, tint = if (issue == null) pal.text else Yellow, modifier = Modifier.size(24.dp)) },
-                        if (s == null) "--" else if (issue == null) "Ok" else "Atención", issue ?: if (s == null) "Sin datos" else "Sin alertas")
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // interior y exterior en el mismo recuadro
+                    Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(16.dp)) {
+                        Icon(Icons.Filled.Thermostat, null, tint = pal.text, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                Text(s?.insideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("Interior", color = pal.muted, fontSize = 13.sp)
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(s?.outsideTemp?.let { String.format(ES_LOCALE, "%.1f °C", it) } ?: "-- °C", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("Exterior", color = pal.muted, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    Tile(Modifier.weight(1f).fillMaxHeight(), { SentryIcon(s?.sentryMode == true, 30.dp) },
+                        s?.sentryLabel ?: when (s?.sentryMode) { true -> "Activado"; false -> "Desactivado"; null -> "--" }, "Centinela")
+                }
+                Spacer(Modifier.height(10.dp))
+                // presión: los valores en las cuatro esquinas y el coche en el centro
+                Panel(padding = 20.dp) {
+                    Text("Presión de neumáticos", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(14.dp))
+                    val t = s?.tpms ?: emptyList()
+                    fun p(i: Int) = t.getOrNull(i)?.let { String.format(ES_LOCALE, "%.1f bar", it) } ?: "-- bar"
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            TyreCell(Modifier, "Delantera izq.", p(0), Alignment.Start)
+                            Spacer(Modifier.height(22.dp))
+                            TyreCell(Modifier, "Trasera izq.", p(2), Alignment.Start)
+                        }
+                        Image(painterResource(R.drawable.ic_car_front), null, Modifier.padding(horizontal = 8.dp).width(76.dp).aspectRatio(1.46f),
+                            colorFilter = ColorFilter.tint(Color(0xFF6E7076)))
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            TyreCell(Modifier, "Delantera dcha.", p(1), Alignment.End)
+                            Spacer(Modifier.height(22.dp))
+                            TyreCell(Modifier, "Trasera dcha.", p(3), Alignment.End)
+                        }
+                    }
                 }
             }
-            item { Spacer(Modifier.height(6.dp)) }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+                if (wide) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.weight(1.1f)) { car3d(); hero() }
+                        Column(Modifier.weight(1f).padding(top = 12.dp)) { tiles() }
+                    }
+                } else {
+                    car3d()
+                    hero()
+                    Spacer(Modifier.height(10.dp))
+                    tiles()
+                }
+                Spacer(Modifier.height(16.dp))
+            }
         }
+    }
+}
+
+/** El coche de Controles (imagen y color del servidor). */
+@Composable
+private fun CarPicture(car: ImageBitmap?, modifier: Modifier) {
+    if (car != null) Image(car, "Tu coche", modifier, contentScale = ContentScale.Fit)
+    else Image(painterResource(R.drawable.car_red), "Tu coche", modifier, contentScale = ContentScale.Fit)
+}
+
+/** En marcha: el mismo vídeo del coche moviéndose que la pantalla simple (/static/drive.mp4); más rápido con más velocidad. */
+@Composable
+private fun DriveVideo(serverUrl: String, speedKmh: Double, modifier: Modifier) {
+    val rate = (speedKmh / 50.0).coerceIn(.35, 2.5).toFloat()
+    AndroidView(
+        factory = { ctx ->
+            VideoView(ctx).apply {
+                setVideoURI(Uri.parse("$serverUrl/static/drive.mp4?v=1"))
+                setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    runCatching { mp.playbackParams = PlaybackParams().setSpeed(rate) }
+                    tag = mp
+                    start()
+                }
+                setOnErrorListener { _, _, _ -> true }
+            }
+        },
+        update = { v -> (v.tag as? android.media.MediaPlayer)?.let { mp -> runCatching { if (mp.isPlaying) mp.playbackParams = PlaybackParams().setSpeed(rate) } } },
+        modifier = modifier.clip(RoundedCornerShape(10.dp)),
+    )
+}
+
+/** El mismo icono de Centinela que Controles en el panel web (anillo y punto rojo si está activo). */
+@Composable
+private fun SentryIcon(on: Boolean, size: Dp) {
+    val pal = LocalPal.current
+    Box(Modifier.size(size)) {
+        Image(painterResource(R.drawable.ic_sentry_ring), "Centinela", Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
+        Image(painterResource(R.drawable.ic_sentry_dot), null, Modifier.fillMaxSize(), colorFilter = ColorFilter.tint(if (on) Color(0xFFF0414B) else pal.text))
     }
 }
 
 private fun chargeText(s: VehicleSummary?): Pair<String, String> = when (s?.chargingState) {
     null -> (if (s == null) "--" else "Sin carga") to (if (s == null) "Sin datos" else "En reposo")
-    "Charging", "Starting" -> "Cargando" to (s.minutesToFull?.takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min restantes" else "$m min restantes" } ?: "Hasta ${s.chargeLimit ?: 100} %")
+    "Charging", "Starting" -> "Cargando" + (s.chargePowerKw?.takeIf { it > 0 }?.let { String.format(ES_LOCALE, " · %.0f kW", it) } ?: "") to (s.minutesToFull?.takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min restantes" else "$m min restantes" } ?: "Hasta ${s.chargeLimit ?: 100} %")
     "Complete" -> "Carga completa" to "Límite ${s.chargeLimit ?: 100} %"
     "Stopped" -> "Carga detenida" to "Cable conectado"
     else -> "Sin carga" to "En reposo"
@@ -551,20 +807,38 @@ private fun issueOf(s: VehicleSummary?, lowBattery: Int): String? = when {
 }
 
 @Composable
+private fun TyreCell(modifier: Modifier, label: String, value: String, align: Alignment.Horizontal = Alignment.Start) {
+    val pal = LocalPal.current
+    Column(modifier, horizontalAlignment = align) {
+        Text(value, color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = pal.muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
 private fun Tile(modifier: Modifier, icon: @Composable () -> Unit, title: String, subtitle: String) {
     val pal = LocalPal.current
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(14.dp)) {
+    Column(modifier.clip(RoundedCornerShape(16.dp)).background(pal.panel).padding(16.dp)) {
         icon()
-        Spacer(Modifier.height(10.dp))
-        Text(title, color = pal.text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, color = pal.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = pal.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle, color = pal.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 // ---------- 3. Alertas ----------
 
 @Composable
-private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> Unit) {
+private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap?, onClear: () -> Unit, onDelete: (VehicleEvent) -> Unit) {
+    var confirmAll by remember { mutableStateOf(false) }
+    if (confirmAll) AlertDialog(
+        onDismissRequest = { confirmAll = false },
+        title = { Text("Borrar todas las alertas") },
+        text = { Text("Se borrarán en la app y también en tu servidor SentryEye (panel web y otros móviles).") },
+        confirmButton = { TextButton(onClick = { confirmAll = false; onClear() }) { Text("Borrar", color = Red) } },
+        dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancelar") } },
+    )
     val pal = LocalPal.current
     var filter by remember { mutableStateOf<EventCategory?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -574,18 +848,20 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> U
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más", tint = pal.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Borrar alertas") }, onClick = { menu = false; onClear() })
+                    DropdownMenuItem(text = { Text("Borrar alertas") }, onClick = { menu = false; confirmAll = true })
                 }
             }
         }
-        Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // arriba, el coche (el mismo de Controles)
+        CarPicture(car, Modifier.fillMaxWidth().heightIn(max = 170.dp).aspectRatio(2.6f).padding(horizontal = 14.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Todas", filter == null) { filter = null }
             EventCategory.entries.forEach { c -> Pill(c.label, filter == c) { filter = c } }
         }
         val shown = events.filter { filter == null || it.kind.category == filter }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (shown.isEmpty()) item {
-                Panel { Text("Todavía no hay alertas. Cuando tu Tesla cambie de estado (carga, bloqueo, batería…), aparecerán aquí.", color = pal.muted, fontSize = 14.sp) }
+                Panel { Text("Todavía no hay alertas. Los avisos que detecte tu servidor SentryEye aparecerán aquí.", color = pal.muted, fontSize = 14.sp) }
             }
             groupByDay(shown, now).forEach { (day, list) ->
                 item { Text(day, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) }
@@ -611,6 +887,7 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, onClear: () -> U
         AlertDialog(
             onDismissRequest = { detail = null },
             confirmButton = { TextButton(onClick = { detail = null }) { Text("Cerrar", color = Red) } },
+            dismissButton = { TextButton(onClick = { detail = null; onDelete(e) }) { Text("Borrar") } },
             icon = { EventIcon(e.kind, 32.dp) },
             title = { Text(e.title) },
             text = { Text("${e.description}\n\n${SimpleDateFormat("EEEE d 'de' MMMM, HH:mm", ES_LOCALE).format(Date(e.time))}\nCategoría: ${e.kind.category.label}") },
@@ -671,7 +948,7 @@ private fun HistoryScreen(events: List<VehicleEvent>, now: Long) {
             }
         }
         OutlinedButton(
-            onClick = { export.launch("centryalert-historial-${SimpleDateFormat("yyyyMMdd", ES_LOCALE).format(Date(now))}.csv") },
+            onClick = { export.launch("sentryeye-historial-${SimpleDateFormat("yyyyMMdd", ES_LOCALE).format(Date(now))}.csv") },
             enabled = shown.isNotEmpty(),
             shape = RoundedCornerShape(12.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, pal.muted.copy(alpha = .6f)),
@@ -700,58 +977,43 @@ private fun toCsv(events: List<VehicleEvent>): String {
 
 @Composable
 private fun SettingsScreen(
-    model: String, onModel: (String, Boolean) -> Unit, paint: String, onPaint: (String) -> Unit,
+    car: ImageBitmap?, carColor: String, onColor: (String) -> Unit,
+    callAlerts: Boolean, onCallAlerts: (Boolean) -> Unit, permsOk: Boolean, onPerms: () -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
-    toggles: Map<EventCategory, Boolean>, onToggle: (EventCategory, Boolean) -> Unit,
-    lowBattery: Int, onLowBattery: (Int) -> Unit,
+    server: ServerSettings?, onRange: (String) -> Unit, onRoute: (String, String, Boolean) -> Unit,
 ) {
     val pal = LocalPal.current
     val context = LocalContext.current
-    var modelMenu by remember { mutableStateOf(false) }
     var accountDialog by remember { mutableStateOf(false) }
-    var batteryDialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(Icons.Filled.Settings, "Ajustes")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
             Text("Personalización", color = pal.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
             Panel {
-                Box {
-                    Row(Modifier.fillMaxWidth().clickable { modelMenu = true }, verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(carImage(paint)), null, Modifier.size(width = 92.dp, height = 46.dp), contentScale = ContentScale.Fit)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Vehículo", color = pal.text, fontSize = 15.sp)
-                            Text(model, color = pal.muted, fontSize = 14.sp)
-                        }
-                        Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
-                    }
-                    DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
-                        DropdownMenuItem(text = { Text("Detectar automáticamente") }, onClick = { modelMenu = false; onModel(model, true) })
-                        listOf("Model S", "Model 3", "Model X", "Model Y", "Cybertruck").forEach { m ->
-                            DropdownMenuItem(text = { Text(m) }, onClick = { modelMenu = false; onModel(m, false) })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
+                Text("Vehículo", color = pal.text, fontSize = 15.sp)
+                Text("Model S · el mismo coche que Controles en el panel web", color = pal.muted, fontSize = 13.sp)
+                CarPicture(car, Modifier.fillMaxWidth().aspectRatio(2.08f).padding(vertical = 6.dp))
                 Text("Color del vehículo", color = pal.text, fontSize = 15.sp)
                 Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Paints.forEach { (key, color) ->
-                        val selected = key == paint
-                        Box(
-                            Modifier.size(32.dp).clip(CircleShape)
-                                .background(if (key == "silver") Brush.linearGradient(listOf(Color(0xFFE4E6E9), Color(0xFF8C9096))) else Brush.linearGradient(listOf(color, color)))
-                                .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else pal.divider, CircleShape)
-                                .clickable { onPaint(key) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) Box(Modifier.size(20.dp).background(Red, CircleShape), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CarStyle.COLORS.forEach { (hex, name) ->
+                        val selected = hex == carColor
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(54.dp).clickable { onColor(hex) }) {
+                            Box(
+                                Modifier.size(34.dp).clip(CircleShape)
+                                    .background(
+                                        if (hex.isEmpty()) Brush.linearGradient(listOf(Color(0xFFC8102E), Color(0xFF6E0006)))
+                                        else Brush.linearGradient(listOf(Color(android.graphics.Color.parseColor(hex)), Color(android.graphics.Color.parseColor(hex))))
+                                    )
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) Red else pal.divider, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Text(name, color = if (selected) pal.text else pal.muted, fontSize = 11.sp, maxLines = 1)
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("Tema de la app", color = pal.text, fontSize = 15.sp)
@@ -763,25 +1025,66 @@ private fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Text("Cuenta Tesla", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+            Text("Servidor SentryEye", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
             Panel(Modifier.clickable { accountDialog = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ElectricCar, null, tint = Red, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if (connected) "Conectada" else "Requiere autorización", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(if (connected) "Autorización activa" else "Toca para volver a vincular", color = if (connected) Green else Yellow, fontSize = 13.sp)
+                        Text(if (connected) "Conectada" else "Token no válido", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(if (connected) "Recibiendo datos de tu servidor" else "Toca para volver a vincular", color = if (connected) Green else Yellow, fontSize = 13.sp)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Text("Alertas", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+            Text("Alertas con la app cerrada", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
             Panel(padding = 6.dp) {
-                AlertToggle({ Icon(Icons.Filled.Notifications, null, tint = pal.text, modifier = Modifier.size(20.dp)) }, "Seguridad", toggles[EventCategory.SECURITY] != false) { onToggle(EventCategory.SECURITY, it) }
-                AlertToggle({ Icon(Icons.Filled.Bolt, null, tint = pal.text, modifier = Modifier.size(20.dp)) }, "Carga", toggles[EventCategory.CHARGING] != false) { onToggle(EventCategory.CHARGING, it) }
-                AlertToggle({ BatteryGlyph(60, pal.text, Modifier.size(width = 20.dp, height = 11.dp)) }, "Batería baja ($lowBattery %)", toggles[EventCategory.BATTERY] != false,
-                    onLabel = { batteryDialog = true }) { onToggle(EventCategory.BATTERY, it) }
+                AlertToggle({ Icon(Icons.Filled.PhoneInTalk, null, tint = pal.text, modifier = Modifier.size(20.dp)) },
+                    "Alarmas como una llamada", callAlerts) { onCallAlerts(it) }
+                Text("Intrusiones, alarma y Centinela salen a pantalla completa con sonido de alarma, aunque el móvil esté bloqueado.",
+                    color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 44.dp, end = 8.dp, bottom = 8.dp))
+                Row(Modifier.fillMaxWidth().clickable(onClick = onPerms).padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (permsOk) Icons.Filled.CheckCircle else Icons.Filled.Warning, null, tint = if (permsOk) Green else Red, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (permsOk) "Permisos concedidos" else "Faltan permisos", color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Filled.ChevronRight, null, tint = pal.muted)
+                }
+                TextButton(onClick = {
+                    val now = System.currentTimeMillis()
+                    Notifier.show(context, VehicleEvent(now, EventKind.ALARM, "Prueba de alarma", "Así saldrá una alarma de tu coche con el móvil bloqueado.", now), urgent = true)
+                }, modifier = Modifier.padding(start = 4.dp)) { Text("Probar la alarma", color = Red) }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Autonomía", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+            Panel {
+                Text("Cómo se calculan los km (igual que en Ajustes del servidor)", color = pal.muted, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Típica", server?.rangeMode != "rated") { onRange("typical") }
+                    Pill("Nominal", server?.rangeMode == "rated") { onRange("rated") }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Alertas", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 2.dp))
+            Text("Se guardan en tu servidor: lo que cambies aquí o en el panel web se ve en los dos.", color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+            if (server == null) Panel { Text("Cargando las alertas del servidor…", color = pal.muted, fontSize = 14.sp) }
+            else server.alerts.groupBy { it.group }.forEach { (group, list) ->
+                Text(group, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+                Panel(padding = 12.dp) {
+                    list.forEachIndexed { idx, a ->
+                        if (idx > 0) HorizontalDivider(color = pal.divider, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
+                        Text(a.name, color = pal.text, fontSize = 15.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            server.channels.forEach { (key, name) ->
+                                val on = a.channels[key] == true
+                                Pill(name, on) { onRoute(a.key, key, !on) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
             }
             TextButton(onClick = {
                 Notifier.show(context, VehicleEvent(System.currentTimeMillis(), EventKind.LOCKED, "Notificación de prueba", "Así verás las alertas de tu Tesla.", System.currentTimeMillis()))
@@ -791,26 +1094,11 @@ private fun SettingsScreen(
     }
     if (accountDialog) AlertDialog(
         onDismissRequest = { accountDialog = false },
-        title = { Text("Cuenta Tesla") },
-        text = { Text(if (connected) "Tu cuenta está autorizada. Puedes volver a autorizarla para cambiar permisos o desvincularla de este teléfono." else "La autorización ha caducado o falta un permiso. Vuelve a vincular tu cuenta.") },
-        confirmButton = { TextButton(onClick = { accountDialog = false; onRelink() }) { Text("Volver a autorizar", color = Red) } },
-        dismissButton = { TextButton(onClick = { accountDialog = false; onUnlink() }) { Text("Desvincular") } },
+        title = { Text("Servidor SentryEye") },
+        text = { Text(if (connected) "La app recibe los datos y avisos de tu servidor SentryEye. Puedes cambiar el servidor o el token, o desconectar este teléfono." else "El servidor ha rechazado el token (quizá se regeneró en SentryEye). Vuelve a vincular la app.") },
+        confirmButton = { TextButton(onClick = { accountDialog = false; onRelink() }) { Text("Cambiar servidor o token", color = Red) } },
+        dismissButton = { TextButton(onClick = { accountDialog = false; onUnlink() }) { Text("Desconectar") } },
     )
-    if (batteryDialog) {
-        var value by remember { mutableFloatStateOf(lowBattery.toFloat()) }
-        AlertDialog(
-            onDismissRequest = { batteryDialog = false },
-            title = { Text("Avisar con batería baja") },
-            text = {
-                Column {
-                    Text("Avisar cuando la batería baje del ${value.toInt()} %")
-                    Slider(value, { value = it }, valueRange = 5f..50f, steps = 8, colors = SliderDefaults.colors(thumbColor = Red, activeTrackColor = Red))
-                }
-            },
-            confirmButton = { TextButton(onClick = { batteryDialog = false; onLowBattery(value.toInt()) }) { Text("Guardar", color = Red) } },
-            dismissButton = { TextButton(onClick = { batteryDialog = false }) { Text("Cancelar") } },
-        )
-    }
 }
 
 @Composable
@@ -852,15 +1140,14 @@ private fun InfoDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Entendido", color = Red) } },
-        title = { Text("Cómo funciona CentryAlert") },
+        title = { Text("Cómo funciona SentryEye") },
         text = {
             Text(
-                "1. Pulsa «Vincular cuenta Tesla» e inicia sesión en la web oficial de Tesla.\n" +
-                    "2. Autoriza el acceso a los datos del vehículo (y a la ubicación si quieres avisos de movimiento).\n" +
-                    "3. Al volver, la app se conecta sola y empieza a vigilar el estado del coche.\n\n" +
-                    "CentryAlert consulta tu Tesla mediante la Fleet API oficial cada 15 minutos aproximadamente (el mínimo que permite Android en segundo plano), " +
-                    "sin despertar el coche cuando está dormido. Los avisos no son instantáneos y no sustituyen a la app oficial ni a un sistema de alarma.\n\n" +
-                    "Puedes revocar el acceso cuando quieras desde Ajustes o en auth.tesla.com/user/revoke/consent."
+                "Esta app se conecta a tu propio servidor SentryEye, que recibe la telemetría de tu Tesla en tiempo real.\n\n" +
+                    "1. En el panel web de SentryEye, ve a Servidor → «Vincular la app» y abre en este móvil el enlace «Vincular la app nativa».\n" +
+                    "2. O pulsa «Conectar con SentryEye» y escribe la dirección del servidor y el token de la app.\n\n" +
+                    "Los avisos llegan al instante aunque cierres la app: SentryEye se queda conectado a tu servidor (verás una notificación fija «SentryEye vigilando»). " +
+                    "Las alertas y la autonomía se configuran igual aquí que en el panel web. Ningún dato pasa por servidores de terceros."
             )
         },
     )
@@ -892,4 +1179,63 @@ private fun groupByDay(events: List<VehicleEvent>, now: Long): List<Pair<String,
         }
         label to list
     }
+}
+
+
+@Composable
+private fun PairDialog(
+    url: String, onUrl: (String) -> Unit, token: String, onToken: (String) -> Unit,
+    busy: Boolean, onConnect: () -> Unit, onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Conectar con SentryEye") },
+        text = {
+            Column {
+                Text("Los datos están en SentryEye → Servidor → «Vincular la app».", fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(url, onUrl, label = { Text("Dirección del servidor") }, placeholder = { Text("https://tu-dominio.com o 192.168.1.50:8787") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(token, onToken, label = { Text("Token de la app") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConnect, enabled = !busy && url.isNotBlank() && token.isNotBlank()) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Conectar", color = Red)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+
+@Composable
+private fun PermsDialog(items: List<Permissions.Item>, onOpen: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Para que las alertas salgan siempre") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Con la app cerrada y el móvil bloqueado, SentryEye necesita estos permisos:", fontSize = 14.sp)
+                Spacer(Modifier.height(10.dp))
+                items.forEach { it ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (it.ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
+                            tint = if (it.ok) Green else if (it.required) Red else Yellow, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(it.title + if (it.required) "" else " (recomendado)", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(it.why, fontSize = 12.sp)
+                        }
+                        if (!it.ok) TextButton(onClick = { onOpen(it.key) }) { Text("Activar", color = Red) }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("En Xiaomi, Huawei, Oppo o Samsung activa también el «Inicio automático» / «Sin restricciones» de SentryEye en los ajustes del móvil.", fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Hecho", color = Red) } },
+    )
 }

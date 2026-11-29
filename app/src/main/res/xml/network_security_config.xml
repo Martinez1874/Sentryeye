@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTP sin cifrar permitido para poder conectar con el servidor por su IP de la red de casa
+     (p. ej. http://192.168.1.50:8787). La app solo acepta http:// con direcciones locales (DeviceAuth.normalizeUrl). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>
