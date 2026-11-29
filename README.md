@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="https://github.com/Martinez1874/Sentryeye/releases/tag/v1.0">Release 1.0</a>
+  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="descargas">Carpeta de descargas</a>
 </p>
 
 ---
@@ -23,10 +23,10 @@
 
 | | Descarga | Qué es |
 |:-:|---|---|
-| **1** | 📘 **[Manual (PDF)](https://github.com/Martinez1874/Sentryeye/releases/download/v1.0/SentryEye-1.0-Manual.pdf)** | Instalación paso a paso con capturas: servidor, router, Tesla, app, avisos y Box Car. 35 páginas. |
-| **2** | 🖥️ **[Servidor](https://github.com/Martinez1874/Sentryeye/releases/download/v1.0/SentryEye-servidor-1.0.zip)** | Docker para Synology (Container Manager) y Raspberry Pi. Incluye la carpeta `data` y el asistente de instalación. |
-| **3** | 🚗 **[Raspberry Pi Box Car SentryEye](https://github.com/Martinez1874/Sentryeye/releases/download/v1.0/Raspberry-Pi-Box-Car-SentryEye-1.0.zip)** | La Raspberry Pi del coche: memoria USB de la dashcam y el Centinela, y envío de vídeos por 4G/5G o wifi. |
-| **4** | 📱 **[App de Android (APK)](https://github.com/Martinez1874/Sentryeye/releases/download/v1.0/SentryEye-1.0.apk)** | Estado del coche y avisos al instante, también con la app cerrada. Android 8 o superior. |
+| **1** | 📘 **[Manual (PDF)](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-1.0-Manual.pdf)** | Instalación paso a paso con capturas: servidor, router, Tesla, app, avisos y Box Car. 35 páginas. |
+| **2** | 🖥️ **[Servidor](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-servidor-1.0.zip)** | Docker para Synology (Container Manager) y Raspberry Pi. Incluye la carpeta `data` y el asistente de instalación. |
+| **3** | 🚗 **[Raspberry Pi Box Car SentryEye](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/Raspberry-Pi-Box-Car-SentryEye-1.0.zip)** | La Raspberry Pi del coche: memoria USB de la dashcam y el Centinela, y envío de vídeos por 4G/5G o wifi. |
+| **4** | 📱 **[App de Android (APK)](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-1.0.apk)** | Estado del coche y avisos al instante, también con la app cerrada. Android 8 o superior. |
 
 ---
 
@@ -85,7 +85,7 @@
 4. **App.** Instala el APK y pulsa «Vincular la app SentryEye» desde el panel en el móvil.
 5. **Box Car (opcional).** Ejecuta en la Raspberry Pi del coche el script que te da el asistente y conéctala al USB de la guantera.
 
-Todo explicado con imágenes en el **[manual](https://github.com/Martinez1874/Sentryeye/releases/download/v1.0/SentryEye-1.0-Manual.pdf)**.
+Todo explicado con imágenes en el **[manual](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-1.0-Manual.pdf)**.
 
 ---
 
