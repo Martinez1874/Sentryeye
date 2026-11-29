@@ -1,0 +1,12 @@
+[Unit]
+Description=Raspberry Pi Box Car SentryEye - memoria USB del coche
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/sentryeye-box/usb-gadget.sh
+ExecStop=/sbin/modprobe -r g_mass_storage
+
+[Install]
+WantedBy=multi-user.target

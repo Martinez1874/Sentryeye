@@ -1,0 +1,13 @@
+[Unit]
+Description=Raspberry Pi Box Car SentryEye - eventos de Centinela y dashcam (vídeos y avisos al servidor)
+After=network-online.target sentryeye-usb.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/sentryeye-box/sentryeye_box.py
+Restart=always
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

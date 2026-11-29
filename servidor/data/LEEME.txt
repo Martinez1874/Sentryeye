@@ -1,0 +1,8 @@
+Carpeta de datos de SentryEye (ya creada: no hace falta crearla a mano en el Synology).
+
+Aquí guarda el servidor todo lo suyo: ajustes, usuarios, diario de viajes y cargas, avisos, la clave
+privada de Tesla (private-key.pem) y los certificados. Haz copia de seguridad de esta carpeta.
+
+  telemetry/   configuración y certificados del receptor de Tesla (los crea el servidor)
+  tls/         pon aquí fullchain.pem y privkey.pem si quieres usar tu propio certificado (Let's Encrypt)
+  instalacion/ resumen de instalación y script de la Raspberry Pi Box Car SentryEye (los genera el asistente)

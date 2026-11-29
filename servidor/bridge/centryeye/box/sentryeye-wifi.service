@@ -1,0 +1,12 @@
+[Unit]
+Description=Raspberry Pi Box Car SentryEye - wifi propia de la caja y wifis guardadas para enviar
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/bin/bash /opt/sentryeye-box/wifi.sh watch
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

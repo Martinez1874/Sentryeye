@@ -1,0 +1,11 @@
+[Unit]
+Description=Raspberry Pi Box Car SentryEye - página de configuración (http://192.168.50.1)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/sentryeye-box/portal.py serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

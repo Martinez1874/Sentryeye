@@ -1,0 +1,42 @@
+# SentryEye 1.0 · servidor de monitorización y avisos para Synology (Container Manager → Proyecto)
+# Solo RECIBE la telemetría del Tesla y avisa (app, Telegram, WhatsApp, llamadas). No envía órdenes al coche.
+# Todo entra por UN solo puerto: 6333 (redirígelo en el router al Synology).
+# Primer acceso: http://IP-DEL-SYNOLOGY:6333 desde tu red -> ventana de instalación (contraseña, dirección, router).
+services:
+  bridge:
+    build: ./bridge
+    container_name: sentryeye
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOSTNAME: ""                          # vacío: la dirección se pone en el asistente (http://IP-DEL-NAS:6333)
+      PUBLIC_PORT: "6333"                          # el único puerto abierto en el router
+      TELEMETRY_HOSTNAME: ""                       # vacío: se configura en el asistente
+      TZ: "Europe/Madrid"
+      NAS_ROOT: "/nas"                             # carpetas del Synology para las grabaciones (Cámaras → NAS)
+      HOSTFS: "/hostfs"                            # Lectura USB del Synology (solo lectura)
+      # Certificado de Let's Encrypt del DSM (si no existe, se usa uno propio y el navegador avisará):
+      TLS_CERT: "/hostfs/usr/syno/etc/certificate/system/default/fullchain.pem"
+      TLS_KEY: "/hostfs/usr/syno/etc/certificate/system/default/privkey.pem"
+    ports:
+      - "6333:6333"            # panel, app, Raspberry Pi Box Car SentryEye, webhooks y telemetría del coche
+      - "8787:8787"            # SOLO red de casa: la app del móvil encuentra aquí el servidor (no lo abras en el router)
+    volumes:
+      - ./data:/data
+      - /volume1:/nas/volume1
+      - /:/hostfs:ro
+    networks: [sentryeye]
+
+  telemetry:
+    image: tesla/fleet-telemetry:latest       # receptor oficial de Tesla (amd64 y arm64); NO se publica: le llega por el 6333
+    container_name: sentryeye-telemetry
+    restart: unless-stopped
+    depends_on:
+      bridge:
+        condition: service_healthy
+    command: ["/fleet-telemetry", "-config", "/etc/fleet-telemetry/config.json"]
+    volumes:
+      - ./data/telemetry:/etc/fleet-telemetry:ro
+    networks: [sentryeye]
+
+networks:
+  sentryeye: {}

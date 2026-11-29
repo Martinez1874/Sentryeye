@@ -1,0 +1,39 @@
+# SentryEye 1.0 · servidor en Raspberry Pi (Raspberry Pi OS 64 bits + Docker)
+# Lo prepara instalar-raspberry.sh (pone tu dominio en .env). Arranque manual: docker compose -f docker-compose.raspberry.yml up -d --build
+services:
+  bridge:
+    build: ./bridge
+    container_name: sentryeye
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOSTNAME: "${PUBLIC_HOSTNAME}"
+      PUBLIC_PORT: "${PUBLIC_PORT:-6333}"
+      TELEMETRY_HOSTNAME: "${TELEMETRY_HOSTNAME:-}"
+      TZ: "${TZ:-Europe/Madrid}"
+      NAS_ROOT: "/nas"
+      HOSTFS: "/hostfs"
+      TLS_CERT: "/data/tls/fullchain.pem"      # Let's Encrypt (instalar-raspberry.sh lo copia aquí); si falta, certificado propio
+      TLS_KEY: "/data/tls/privkey.pem"
+    ports:
+      - "${PUBLIC_PORT:-6333}:${PUBLIC_PORT:-6333}"
+      - "8787:8787"            # SOLO red de casa: la app del móvil encuentra aquí el servidor (no lo abras en el router)
+    volumes:
+      - ./data:/data
+      - ${GRABACIONES:-./grabaciones}:/nas/grabaciones   # disco para los vídeos (Cámaras → NAS → /nas/grabaciones)
+      - /:/hostfs:ro                                    # Lectura USB: memorias USB conectadas a la Pi (solo lectura)
+    networks: [sentryeye]
+
+  telemetry:
+    image: tesla/fleet-telemetry:latest
+    container_name: sentryeye-telemetry
+    restart: unless-stopped
+    depends_on:
+      bridge:
+        condition: service_healthy
+    command: ["/fleet-telemetry", "-config", "/etc/fleet-telemetry/config.json"]
+    volumes:
+      - ./data/telemetry:/etc/fleet-telemetry:ro
+    networks: [sentryeye]
+
+networks:
+  sentryeye: {}
