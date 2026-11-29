@@ -13,12 +13,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * El coche de la pantalla principal: el mismo que Controles → Personalizar en el panel web
- * (Model S, imagen propia si se subió y color de la carrocería). Se guarda en el servidor, así que
- * lo que se cambie aquí o en el panel se ve en los dos.
+ * El coche de la app: el mismo que «Pantalla → Personalizar el coche» del panel web (modelo, imagen
+ * propia de ese modelo y color de la carrocería). Se guarda en el servidor, así que lo que se cambie
+ * aquí o en el panel se ve en los dos; el servidor avisa al momento (evento «car» del stream).
  */
 object CarStyle {
-    /** Los mismos colores que la paleta de Controles. "" = color original de la imagen. */
+    /** Cambia cada vez que hay una imagen nueva del coche: la pantalla la vuelve a cargar. */
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    val MODELS = mapOf("s" to "Model S", "3" to "Model 3", "y" to "Model Y", "x" to "Model X")
+
+    /** Los mismos colores que la paleta de «Personalizar el coche» del panel. "" = color original de la imagen. */
     val COLORS = listOf(
         "" to "Original", "#a3161b" to "Rojo", "#e9e9e6" to "Blanco", "#121315" to "Negro", "#3c4045" to "Gris oscuro",
         "#a9adb2" to "Plata", "#1e3a8f" to "Azul", "#2f5d50" to "Verde", "#c96a1c" to "Naranja",
@@ -29,6 +34,10 @@ object CarStyle {
     private fun file(context: Context) = File(context.filesDir, "car.png")
 
     fun color(context: Context): String = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("color", "") ?: ""
+
+    /** Nombre del modelo elegido en el servidor (Model S, 3, Y o X). */
+    fun modelName(context: Context): String =
+        MODELS[context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("model", "s")] ?: "Model S"
 
     /** Imagen ya preparada (o null si aún no se ha descargado). */
     fun cached(context: Context): Bitmap? = file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
@@ -59,7 +68,7 @@ object CarStyle {
         return apply(context, url, token, st, force)
     }
 
-    /** Cambia el color en el servidor (el mismo que Controles → Personalizar) y prepara la imagen. */
+    /** Cambia el color en el servidor (el mismo que Pantalla → Personalizar el coche) sin tocar el modelo, y prepara la imagen. */
     fun setColor(context: Context, url: String, token: String, color: String): Bitmap? {
         val c = open("$url/api/v1/car/style", token, "POST", JSONObject().put("color", color).toString())
         val st = try {
@@ -76,11 +85,13 @@ object CarStyle {
 
     private fun apply(context: Context, url: String, token: String, st: JSONObject, force: Boolean): Bitmap? {
         val color = st.optString("color", "")
-        val ts = st.optJSONObject("images")?.optLong("s", 0L) ?: 0L
-        val key = "$color|$ts"
+        // el modelo elegido en el panel; sin imagen propia de ese modelo, el Model S del servidor (igual que screen.js → carSrc)
+        val model = st.optString("model", "s").takeIf { it in MODELS } ?: "s"
+        val ts = st.optJSONObject("images")?.optLong(model, 0L) ?: 0L
+        val key = "$model|$color|$ts"
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!force && prefs.getString("key", null) == key && file(context).exists()) return null
-        val src = if (ts > 0) "$url/api/v1/car/image/s" else "$url/static/car_s.webp?v=1"
+        val src = if (ts > 0) "$url/api/v1/car/image/$model" else "$url/static/car_s.webp?v=1"
         val c = open(src, token)
         val raw = try {
             if (c.responseCode != 200) return null
@@ -90,7 +101,8 @@ object CarStyle {
         } ?: return null
         val out = if (color.matches(Regex("^#[0-9a-fA-F]{6}$"))) recolor(raw, color) else raw
         file(context).outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        prefs.edit().putString("key", key).putString("color", color).apply()
+        prefs.edit().putString("key", key).putString("color", color).putString("model", model).apply()
+        version.value = version.value + 1
         return out
     }
 

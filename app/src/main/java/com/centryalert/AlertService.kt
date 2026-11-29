@@ -99,6 +99,9 @@ class AlertService : Service() {
                                     runCatching { VehicleSync.ingest(this, JSONObject(data.toString()), live = true) }
                                 } else if (event == "deleted" && data.isNotEmpty()) {
                                     runCatching { VehicleSync.applyDeleted(this, JSONObject(data.toString())) }
+                                } else if (event == "car") {
+                                    // han cambiado el coche en el panel (modelo, foto o color): la app lo pone igual al momento
+                                    runCatching { CarStyle.sync(this, url, token) }
                                 }
                                 event = ""; data.setLength(0)
                             }

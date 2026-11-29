@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -75,22 +77,24 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 
-// ---------- Colours (taken from the reference design) ----------
+// ---------- Colores y letra: los mismos que el panel del servidor (screen.css: --t-*) ----------
 
-private val Red = Color(0xFFE82127)
-private val Green = Color(0xFF34C759)
-private val Blue = Color(0xFF2F80ED)
+private val Red = Color(0xFFE82127)      // --t-red
+private val Green = Color(0xFF30C55A)    // --t-green
+private val Blue = Color(0xFF3E6AE1)     // --t-blue
 private val Yellow = Color(0xFFF5C518)
+private val Poppins = FontFamily(Font(R.font.poppins_light, FontWeight.Light), Font(R.font.poppins_regular, FontWeight.Normal),
+    Font(R.font.poppins_medium, FontWeight.Medium), Font(R.font.poppins_bold, FontWeight.SemiBold), Font(R.font.poppins_bold, FontWeight.Bold))
 
 data class Palette(
     val bg: Color, val panel: Color, val chip: Color, val text: Color, val muted: Color,
     val divider: Color, val nav: Color, val dark: Boolean,
 )
 
-// los mismos tonos que SentryAlert
+// el mismo fondo, tarjetas, líneas y textos que el panel del servidor
 private val DarkPalette = Palette(
-    bg = Color(0xFF161819), panel = Color(0xFF1F2125), chip = Color(0xFF2C2E33), text = Color.White,
-    muted = Color(0xFF9A9CA2), divider = Color(0xFF2A2C30), nav = Color(0xFF1C1D21), dark = true,
+    bg = Color(0xFF161718), panel = Color(0xFF232427), chip = Color(0xFF2C2D30), text = Color(0xFFF4F4F5),
+    muted = Color(0xFF9B9EA4), divider = Color(0xFF3A3B3E), nav = Color(0xFF1E1F21), dark = true,
 )
 private val LightPalette = Palette(
     bg = Color(0xFFF2F3F5), panel = Color.White, chip = Color(0xFFE4E5E8), text = Color(0xFF111214),
@@ -98,18 +102,17 @@ private val LightPalette = Palette(
 )
 private val LocalPal = staticCompositionLocalOf { DarkPalette }
 
-private val Paints = listOf(
-    "red" to Color(0xFFC8102E), "white" to Color(0xFFF2F2F2), "gray" to Color(0xFF6E7176),
-    "black" to Color(0xFF0E0E10), "blue" to Color(0xFF1446A0), "silver" to Color(0xFFB4B8BE),
-)
-
-private fun carImage(paint: String) = when (paint) {
-    "white" -> R.drawable.car_white
-    "gray" -> R.drawable.car_gray
-    "black" -> R.drawable.car_black
-    "blue" -> R.drawable.car_blue
-    "silver" -> R.drawable.car_silver
-    else -> R.drawable.car_red
+private val PoppinsType = Typography().let { t ->
+    Typography(
+        displayLarge = t.displayLarge.copy(fontFamily = Poppins), displayMedium = t.displayMedium.copy(fontFamily = Poppins),
+        displaySmall = t.displaySmall.copy(fontFamily = Poppins), headlineLarge = t.headlineLarge.copy(fontFamily = Poppins),
+        headlineMedium = t.headlineMedium.copy(fontFamily = Poppins), headlineSmall = t.headlineSmall.copy(fontFamily = Poppins),
+        titleLarge = t.titleLarge.copy(fontFamily = Poppins), titleMedium = t.titleMedium.copy(fontFamily = Poppins),
+        titleSmall = t.titleSmall.copy(fontFamily = Poppins), bodyLarge = t.bodyLarge.copy(fontFamily = Poppins),
+        bodyMedium = t.bodyMedium.copy(fontFamily = Poppins), bodySmall = t.bodySmall.copy(fontFamily = Poppins),
+        labelLarge = t.labelLarge.copy(fontFamily = Poppins), labelMedium = t.labelMedium.copy(fontFamily = Poppins),
+        labelSmall = t.labelSmall.copy(fontFamily = Poppins),
+    )
 }
 
 private val Tabs = listOf("Inicio", "Alertas", "Historial", "Ajustes")
@@ -156,6 +159,16 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     var server by remember { mutableStateOf(store.serverSettings) }
     var car by remember { mutableStateOf(CarStyle.cached(context)?.asImageBitmap()) }
     var carColor by remember { mutableStateOf(CarStyle.color(context)) }
+    var carModel by remember { mutableStateOf(CarStyle.modelName(context)) }
+    // el servidor avisa al momento cuando cambian el coche en el panel (modelo, foto o color)
+    val carVersion by CarStyle.version.collectAsState()
+    LaunchedEffect(carVersion) {
+        if (carVersion > 0) {
+            car = withContext(Dispatchers.IO) { CarStyle.cached(context)?.asImageBitmap() }
+            carColor = CarStyle.color(context)
+            carModel = CarStyle.modelName(context)
+        }
+    }
     var permTick by remember { mutableIntStateOf(0) }
     var permDialog by remember { mutableStateOf(false) }
     var callAlerts by remember { mutableStateOf(store.callAlerts) }
@@ -262,7 +275,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
 
     // Auto-connect as soon as Tesla redirects back after the owner authorizes.
-    /** Color del coche: se guarda en el servidor (Controles → Personalizar) y se ve en los dos sitios. */
+    /** Color del coche: se guarda en el servidor (Pantalla → Personalizar el coche) y se ve en los dos sitios. */
     fun setCarColor(hex: String) {
         val before = carColor
         carColor = hex
@@ -329,7 +342,11 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
 
     val pal = when (theme) { "light" -> LightPalette; "auto" -> if (isSystemInDarkTheme()) DarkPalette else LightPalette; else -> DarkPalette }
     CompositionLocalProvider(LocalPal provides pal) {
-        MaterialTheme(colorScheme = if (pal.dark) darkColorScheme(primary = Red) else lightColorScheme(primary = Red)) {
+        MaterialTheme(
+            colorScheme = if (pal.dark) darkColorScheme(primary = Red, background = pal.bg, surface = pal.panel, surfaceContainerHigh = pal.panel)
+                          else lightColorScheme(primary = Red),
+            typography = PoppinsType,
+        ) {
             Box(Modifier.fillMaxSize().background(pal.bg)) {
                 if (!linked) {
                     WelcomeScreen(linking = linking, onLink = ::startLink, onInfo = { showInfo = true })
@@ -359,7 +376,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                                     onDelete = { e -> deleteOnServer(e.id) })
                                 "Historial" -> HistoryScreen(events, now)
                                 else -> SettingsScreen(
-                                    car = car, carColor = carColor, onColor = ::setCarColor,
+                                    car = car, carColor = carColor, carModel = carModel, onColor = ::setCarColor,
                                     callAlerts = callAlerts, onCallAlerts = { callAlerts = it; store.callAlerts = it },
                                     permsOk = perms.none { it.required && !it.ok }, onPerms = { permDialog = true },
                                     theme = theme, onTheme = { theme = it; store.theme = it },
@@ -416,16 +433,22 @@ private fun EyeLogo(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** Icono del panel del servidor (los mismos dibujos de screen.js), coloreado. */
+@Composable
+private fun SeIcon(res: Int, tint: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
+    Icon(painterResource(res), null, tint = tint, modifier = modifier.size(size))
+}
+
 @Composable
 private fun Panel(modifier: Modifier = Modifier, padding: Dp = 14.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(LocalPal.current.panel).padding(padding), content = content)
 }
 
 @Composable
-private fun ScreenHeader(icon: ImageVector, title: String, action: (@Composable () -> Unit)? = null) {
+private fun ScreenHeader(icon: Int, title: String, action: (@Composable () -> Unit)? = null) {
     val pal = LocalPal.current
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = pal.text, modifier = Modifier.size(24.dp))
+        SeIcon(icon, pal.text)
         Spacer(Modifier.width(12.dp))
         Text(title, color = pal.text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         action?.invoke()
@@ -450,17 +473,22 @@ private fun EventIcon(kind: EventKind, size: Dp = 26.dp) {
     when (kind) {
         EventKind.LOW_BATTERY -> BatteryGlyph(15, Yellow, Modifier.size(width = size, height = size * 0.55f))
         else -> {
+            // los mismos iconos que el panel del servidor
             val (icon, tint) = when (kind) {
-                EventKind.CHARGE_STARTED, EventKind.CHARGE_COMPLETE, EventKind.CHARGE_STOPPED -> Icons.Filled.Bolt to Green
-                EventKind.CLIMATE_ON, EventKind.CLIMATE_OFF -> Icons.Filled.AcUnit to Color(0xFF56CCF2)
-                EventKind.LOCKED -> Icons.Filled.Lock to Blue
-                EventKind.UNLOCKED -> Icons.Filled.LockOpen to Yellow
-                EventKind.SENTRY_ON -> Icons.Filled.Visibility to Red
-                EventKind.SENTRY_OFF -> Icons.Filled.VisibilityOff to Color(0xFF9A9CA2)
-                EventKind.LOCATION -> Icons.Filled.LocationOn to Color(0xFFB0B3B8)
-                else -> Icons.Filled.DirectionsCar to Red
+                EventKind.CHARGE_STARTED, EventKind.CHARGE_COMPLETE, EventKind.CHARGE_STOPPED -> R.drawable.se_bolt to Green
+                EventKind.CLIMATE_ON, EventKind.CLIMATE_OFF -> R.drawable.se_keep to Color(0xFF56CCF2)
+                EventKind.LOCKED -> R.drawable.se_lock to Blue
+                EventKind.UNLOCKED -> R.drawable.se_unlock to Yellow
+                EventKind.DOOR_OPEN, EventKind.TRUNK_OPEN -> R.drawable.se_carfront to Yellow
+                EventKind.SENTRY_ON, EventKind.ALARM -> R.drawable.se_sentry to Red
+                EventKind.SENTRY_OFF -> R.drawable.se_sentry to Color(0xFF9B9EA4)
+                EventKind.LOCATION -> R.drawable.se_navarrow to Color(0xFFB0B3B8)
+                EventKind.CAMERA -> R.drawable.se_camera to Red
+                EventKind.CONNECTION, EventKind.SYSTEM_MSG -> R.drawable.se_server to Color(0xFF9B9EA4)
+                EventKind.USE -> R.drawable.se_plug to Blue
+                else -> R.drawable.se_carside to Red
             }
-            Icon(icon, null, tint = tint, modifier = Modifier.size(size))
+            SeIcon(icon, tint, size)
         }
     }
 }
@@ -473,17 +501,18 @@ private fun BottomNav(selected: String, onSelect: (String) -> Unit) {
         Row(Modifier.fillMaxWidth().height(62.dp)) {
             Tabs.forEach { name ->
                 val active = name == selected
+                // los iconos del menú del servidor: Pantalla, Seguridad (avisos), Diario y Ajustes
                 val icon = when (name) {
-                    "Inicio" -> if (active) Icons.Filled.Home else Icons.Outlined.Home
-                    "Alertas" -> if (active) Icons.Filled.Notifications else Icons.Outlined.Notifications
-                    "Historial" -> if (active) Icons.Filled.EventNote else Icons.Outlined.EventNote
-                    else -> if (active) Icons.Filled.Settings else Icons.Outlined.Settings
+                    "Inicio" -> R.drawable.se_carside
+                    "Alertas" -> R.drawable.se_shield
+                    "Historial" -> R.drawable.se_chart
+                    else -> R.drawable.se_gear
                 }
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clickable { onSelect(name) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(icon, name, tint = if (active) Red else pal.muted, modifier = Modifier.size(24.dp))
+                    SeIcon(icon, if (active) Red else pal.muted)
                     Spacer(Modifier.height(3.dp))
                     Text(name, color = if (active) Red else pal.muted, fontSize = 11.sp)
                 }
@@ -511,7 +540,7 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
             Brand(40)
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().aspectRatio(1.9f)) {
-                Image(painterResource(R.drawable.car_front_dark), "Vehículo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Image(painterResource(R.drawable.se_car_s), "Vehículo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF050506), .15f to Color.Transparent, .8f to Color.Transparent, 1f to Color(0xFF050506))))
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF050506), .1f to Color.Transparent, .9f to Color.Transparent, 1f to Color(0xFF050506))))
             }
@@ -520,9 +549,9 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
                 textAlign = TextAlign.Center, lineHeight = 24.sp,
             )
             Spacer(Modifier.height(22.dp))
-            Feature(Icons.Outlined.NotificationsActive, "Alertas de tu servidor", "Las mismas que configuras en SentryEye")
-            Feature(Icons.Outlined.Bolt, "Carga y energía", "Inicio, fin y progreso de carga")
-            Feature(Icons.Filled.BarChart, "Estado del coche", "Batería, autonomía, temperaturas y neumáticos")
+            Feature(R.drawable.se_bell, "Alertas de tu servidor", "Las mismas que configuras en SentryEye")
+            Feature(R.drawable.se_bolt, "Carga y energía", "Inicio, fin y progreso de carga")
+            Feature(R.drawable.se_stats, "Estado del coche", "Batería, autonomía, temperaturas y neumáticos")
             Spacer(Modifier.height(22.dp))
             Button(
                 onClick = onLink, enabled = !linking,
@@ -544,10 +573,10 @@ private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Un
 }
 
 @Composable
-private fun Feature(icon: ImageVector, title: String, subtitle: String) {
+private fun Feature(icon: Int, title: String, subtitle: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).background(Red.copy(alpha = .14f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Red, modifier = Modifier.size(24.dp))
+            SeIcon(icon, Red)
         }
         Spacer(Modifier.width(14.dp))
         Column {
@@ -602,7 +631,7 @@ private fun HomeScreen(
                 if (permsMissing) {
                     Panel(Modifier.border(1.dp, Red, RoundedCornerShape(14.dp)).clickable(onClick = onPerms)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.NotificationsOff, null, tint = Red, modifier = Modifier.size(26.dp))
+                            SeIcon(R.drawable.se_bell, Red, 26.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Faltan permisos para las alertas", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -617,7 +646,7 @@ private fun HomeScreen(
                     // telemetría borrada para que el coche duerma: solo se activa si tú lo pides
                     Panel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Bedtime, null, tint = pal.muted, modifier = Modifier.size(24.dp))
+                            SeIcon(R.drawable.se_clock, pal.muted)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Telemetría en reposo", color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -678,20 +707,19 @@ private fun HomeScreen(
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     val (cTitle, cSub) = chargeText(s)
                     Tile(Modifier.weight(1f).fillMaxHeight(), {
-                        Icon(Icons.Filled.Bolt, null, tint = if (s?.isCharging == true) Green else pal.muted, modifier = Modifier.size(30.dp))
+                        SeIcon(R.drawable.se_bolt, if (s?.isCharging == true) Green else pal.muted, 30.dp)
                     }, cTitle, cSub)
                     val lockTitle = when (s?.locked) { true -> "Bloqueado"; false -> "Desbloqueado"; null -> "--" }
                     val lockSub = when (s?.doorsOpen) { true -> "Puertas abiertas"; false -> "Puertas cerradas"; null -> "Sin datos" }
                     Tile(Modifier.weight(1f).fillMaxHeight(), {
-                        Icon(if (s?.locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock, null,
-                            tint = if (s?.locked == false) Yellow else pal.muted, modifier = Modifier.size(28.dp))
+                        SeIcon(if (s?.locked == false) R.drawable.se_unlock else R.drawable.se_lock, if (s?.locked == false) Yellow else pal.muted, 28.dp)
                     }, lockTitle, lockSub)
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     // interior y exterior en el mismo recuadro
                     Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(pal.panel).padding(16.dp)) {
-                        Icon(Icons.Filled.Thermostat, null, tint = pal.text, modifier = Modifier.size(28.dp))
+                        SeIcon(R.drawable.se_keep, pal.text, 28.dp)
                         Spacer(Modifier.height(12.dp))
                         Row {
                             Column(Modifier.weight(1f)) {
@@ -748,11 +776,11 @@ private fun HomeScreen(
     }
 }
 
-/** El coche de Controles (imagen y color del servidor). */
+/** El coche de «Pantalla» del panel (modelo, imagen y color del servidor). */
 @Composable
 private fun CarPicture(car: ImageBitmap?, modifier: Modifier) {
     if (car != null) Image(car, "Tu coche", modifier, contentScale = ContentScale.Fit)
-    else Image(painterResource(R.drawable.car_red), "Tu coche", modifier, contentScale = ContentScale.Fit)
+    else Image(painterResource(R.drawable.se_car_s), "Tu coche", modifier, contentScale = ContentScale.Fit)
 }
 
 /** En marcha: el mismo vídeo del coche moviéndose que la pantalla simple (/static/drive.mp4); más rápido con más velocidad. */
@@ -844,7 +872,7 @@ private fun AlertsScreen(events: List<VehicleEvent>, now: Long, car: ImageBitmap
     var menu by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<VehicleEvent?>(null) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(Icons.Filled.Notifications, "Alertas") {
+        ScreenHeader(R.drawable.se_shield, "Alertas") {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Más", tint = pal.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -919,7 +947,7 @@ private fun HistoryScreen(events: List<VehicleEvent>, now: Long) {
             .onFailure { Toast.makeText(context, "No se pudo exportar el historial", Toast.LENGTH_LONG).show() }
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(Icons.Outlined.EventNote, "Historial") {
+        ScreenHeader(R.drawable.se_chart, "Historial") {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.FilterList, "Filtrar", tint = if (filter != null) Red else pal.text) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -977,7 +1005,7 @@ private fun toCsv(events: List<VehicleEvent>): String {
 
 @Composable
 private fun SettingsScreen(
-    car: ImageBitmap?, carColor: String, onColor: (String) -> Unit,
+    car: ImageBitmap?, carColor: String, carModel: String, onColor: (String) -> Unit,
     callAlerts: Boolean, onCallAlerts: (Boolean) -> Unit, permsOk: Boolean, onPerms: () -> Unit,
     theme: String, onTheme: (String) -> Unit, connected: Boolean, onRelink: () -> Unit, onUnlink: () -> Unit,
     server: ServerSettings?, onRange: (String) -> Unit, onRoute: (String, String, Boolean) -> Unit,
@@ -986,17 +1014,19 @@ private fun SettingsScreen(
     val context = LocalContext.current
     var accountDialog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(Icons.Filled.Settings, "Ajustes")
+        ScreenHeader(R.drawable.se_gear, "Ajustes")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
             Text("Personalización", color = pal.muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
             Panel {
                 Text("Vehículo", color = pal.text, fontSize = 15.sp)
-                Text("Model S · el mismo coche que Controles en el panel web", color = pal.muted, fontSize = 13.sp)
+                Text("$carModel · el mismo coche que Pantalla en el panel web", color = pal.muted, fontSize = 13.sp)
                 CarPicture(car, Modifier.fillMaxWidth().aspectRatio(2.08f).padding(vertical = 6.dp))
                 Text("Color del vehículo", color = pal.text, fontSize = 15.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CarStyle.COLORS.forEach { (hex, name) ->
+                    // si en el panel se eligió un color a medida, también sale aquí (marcado)
+                    val custom = carColor.isNotEmpty() && CarStyle.COLORS.none { it.first == carColor }
+                    (if (custom) CarStyle.COLORS + (carColor to "A medida") else CarStyle.COLORS).forEach { (hex, name) ->
                         val selected = hex == carColor
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(54.dp).clickable { onColor(hex) }) {
                             Box(
@@ -1028,7 +1058,7 @@ private fun SettingsScreen(
             Text("Servidor SentryEye", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
             Panel(Modifier.clickable { accountDialog = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.ElectricCar, null, tint = Red, modifier = Modifier.size(34.dp))
+                    SeIcon(R.drawable.se_carside, Red, 34.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if (connected) "Conectada" else "Token no válido", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
