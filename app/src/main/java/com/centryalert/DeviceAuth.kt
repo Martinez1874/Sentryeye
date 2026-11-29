@@ -80,7 +80,7 @@ object DeviceAuth {
     fun isPaired(context: Context) = serverUrl(context) != null && readToken(context) != null
 
     /**
-     * "josephkarlsen.sytes.net" → "https://josephkarlsen.sytes.net".
+     * "midominio.ddns.net" → "https://midominio.ddns.net".
      * En casa también vale la IP del Synology sin https: "192.168.1.50:8787" → "http://192.168.1.50:8787".
      * http:// solo se acepta con direcciones de la red local (nunca por Internet sin cifrar).
      */

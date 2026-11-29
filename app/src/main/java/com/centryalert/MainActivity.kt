@@ -83,6 +83,8 @@ private val Red = Color(0xFFE82127)      // --t-red
 private val Green = Color(0xFF30C55A)    // --t-green
 private val Blue = Color(0xFF3E6AE1)     // --t-blue
 private val Yellow = Color(0xFFF5C518)
+/** Fondo de la foto del coche del servidor (car_s.webp): el fondo de toda la app, para que el coche se funda con ella. */
+private val CarBg = Color(0xFF171718)
 private val Poppins = FontFamily(Font(R.font.poppins_light, FontWeight.Light), Font(R.font.poppins_regular, FontWeight.Normal),
     Font(R.font.poppins_medium, FontWeight.Medium), Font(R.font.poppins_bold, FontWeight.SemiBold), Font(R.font.poppins_bold, FontWeight.Bold))
 
@@ -93,7 +95,7 @@ data class Palette(
 
 // el mismo fondo, tarjetas, líneas y textos que el panel del servidor
 private val DarkPalette = Palette(
-    bg = Color(0xFF161718), panel = Color(0xFF232427), chip = Color(0xFF2C2D30), text = Color(0xFFF4F4F5),
+    bg = CarBg, panel = Color(0xFF232427), chip = Color(0xFF2C2D30), text = Color(0xFFF4F4F5),
     muted = Color(0xFF9B9EA4), divider = Color(0xFF3A3B3E), nav = Color(0xFF1E1F21), dark = true,
 )
 private val LightPalette = Palette(
@@ -340,7 +342,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
-    val pal = when (theme) { "light" -> LightPalette; "auto" -> if (isSystemInDarkTheme()) DarkPalette else LightPalette; else -> DarkPalette }
+    // el mismo entorno oscuro que el panel del servidor (el coche se funde con el fondo)
+    val pal = DarkPalette
     CompositionLocalProvider(LocalPal provides pal) {
         MaterialTheme(
             colorScheme = if (pal.dark) darkColorScheme(primary = Red, background = pal.bg, surface = pal.panel, surfaceContainerHigh = pal.panel)
@@ -526,23 +529,22 @@ private fun BottomNav(selected: String, onSelect: (String) -> Unit) {
 @Composable
 private fun WelcomeScreen(linking: Boolean, onLink: () -> Unit, onInfo: () -> Unit) {
     val pal = LocalPal.current
-    Box(
-        Modifier.fillMaxSize()
-            .background(Color(0xFF050506))
-            .background(Brush.radialGradient(listOf(Red.copy(alpha = .38f), Color.Transparent), Offset(540f, 330f), 900f))
-    ) {
+    // todo el fondo es el de la foto del coche (el mismo que el panel), así el coche se funde con la pantalla
+    Box(Modifier.fillMaxSize().background(CarBg)) {
         Column(
             Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(28.dp))
-            EyeLogo(120.dp)
+            // el logo de la app (el mismo icono que el panel del servidor y la pantalla de entrada)
+            Image(painterResource(R.drawable.app_logo), "SentryEye", Modifier.size(112.dp))
+            Spacer(Modifier.height(10.dp))
             Brand(40)
             Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth().aspectRatio(1.9f)) {
-                Image(painterResource(R.drawable.se_car_s), "Vehículo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF050506), .15f to Color.Transparent, .8f to Color.Transparent, 1f to Color(0xFF050506))))
-                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF050506), .1f to Color.Transparent, .9f to Color.Transparent, 1f to Color(0xFF050506))))
+            Box(Modifier.fillMaxWidth().aspectRatio(2.08f)) {
+                Image(painterResource(R.drawable.se_car_s), "Vehículo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to CarBg, .12f to Color.Transparent, .78f to Color.Transparent, 1f to CarBg)))
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to CarBg, .08f to Color.Transparent, .92f to Color.Transparent, 1f to CarBg)))
             }
             Text(
                 "Monitoriza tu Tesla y recibe\nalertas en tiempo real", color = Color.White, fontSize = 18.sp,
@@ -1044,14 +1046,6 @@ private fun SettingsScreen(
                             Text(name, color = if (selected) pal.text else pal.muted, fontSize = 11.sp, maxLines = 1)
                         }
                     }
-                }
-                Spacer(Modifier.height(16.dp))
-                Text("Tema de la app", color = pal.text, fontSize = 15.sp)
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    ThemeOption("Oscuro", theme == "dark", Brush.linearGradient(listOf(Color(0xFF1B1C1F), Color(0xFF050506)))) { onTheme("dark") }
-                    ThemeOption("Claro", theme == "light", Brush.linearGradient(listOf(Color.White, Color(0xFFD9DADD)))) { onTheme("light") }
-                    ThemeOption("Automático", theme == "auto", Brush.linearGradient(0f to Color(0xFF1446A0), .5f to Color(0xFF1446A0), .5f to Color(0xFF0B0C0E), 1f to Color(0xFF0B0C0E))) { onTheme("auto") }
                 }
             }
             Spacer(Modifier.height(18.dp))
