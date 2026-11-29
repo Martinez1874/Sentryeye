@@ -10,8 +10,21 @@ android {
         applicationId = "com.sentryeye.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 10
+        versionName = "1.0"
+    }
+    // misma firma en todas las versiones: las actualizaciones se instalan encima sin desinstalar
+    signingConfigs {
+        create("sentryeye") {
+            storeFile = file("sentryeye.keystore")
+            storePassword = "sentryeye"
+            keyAlias = "sentryeye"
+            keyPassword = "sentryeye"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("sentryeye") }
+        getByName("release") { signingConfig = signingConfigs.getByName("sentryeye"); isMinifyEnabled = false }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

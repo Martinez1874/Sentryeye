@@ -169,6 +169,7 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
     }
     var pairUrl by remember { mutableStateOf(DeviceAuth.serverUrl(context) ?: "") }
     var pairToken by remember { mutableStateOf("") }
+    var pairFp by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf(store.snapshot) }
     var events by remember { mutableStateOf(store.events) }
     var lastSync by remember { mutableLongStateOf(store.lastSync) }
@@ -229,7 +230,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         scope.launch {
             linking = true
             try {
-                withContext(Dispatchers.IO) { DeviceAuth.pair(context, pairUrl, pairToken) }
+                val pinned = withContext(Dispatchers.IO) { DeviceAuth.pair(context, pairUrl, pairToken, pairFp) }
+                pairFp = ""
                 store.clearVehicleData()
                 store.linked = true
                 linked = true; needsRelink = false; pairDialog = false; pairToken = ""; tab = "Inicio"
@@ -237,7 +239,8 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
                 AlertService.start(context)
                 askNotificationPermission()
                 permDialog = true          // lo que hace falta para que las alertas salgan siempre
-                Toast.makeText(context, "Conectada con tu servidor SentryEye", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, if (pinned != null) "Conectada con tu servidor SentryEye. Certificado propio fijado: " +
+                    Net.pretty(pinned).take(23) + "…" else "Conectada con tu servidor SentryEye", Toast.LENGTH_LONG).show()
                 refresh(force = true)
             } catch (e: Exception) {
                 Toast.makeText(context, DeviceAuth.describeError(e), Toast.LENGTH_LONG).show()
@@ -303,12 +306,13 @@ fun CentryAlertApp(oauthResult: Uri?, onOAuthHandled: () -> Unit, requestedTab: 
         }
     }
 
-    // Enlace de SentryEye (Servidor → «Vincular SentryAlert»): sentryalert://pair?url=…&token=…
+    // Enlace de SentryEye (Servidor → «Vincular la app»): sentryeye://pair?url=…&token=…&fp=… (fp: huella del certificado)
     LaunchedEffect(oauthResult) {
         val uri = oauthResult ?: return@LaunchedEffect
         if (uri.host == "pair") {
             uri.getQueryParameter("url")?.let { pairUrl = it }
             uri.getQueryParameter("token")?.let { pairToken = it }
+            pairFp = uri.getQueryParameter("fp") ?: ""
             if (pairUrl.isNotBlank() && pairToken.isNotBlank()) connect() else pairDialog = true
         }
         onOAuthHandled()

@@ -71,6 +71,7 @@ object DeviceAuth {
 
     /** Dirección y token del servidor (null si no está vinculada). */
     fun credentials(context: Context): Pair<String, String>? {
+        Net.install(context)
         val u = serverUrl(context) ?: return null
         val t = readToken(context) ?: return null
         return u to t
@@ -133,24 +134,49 @@ object DeviceAuth {
     }
 
     private fun auth(context: Context): Pair<String, String> {
+        Net.install(context)
         val url = serverUrl(context) ?: throw ApiException("tesla_not_linked", 404)
         val token = readToken(context) ?: throw ApiException("tesla_not_linked", 404)
         return url to token
     }
 
-    /** Comprueba la URL y el token contra el servidor y, si son válidos, los guarda. */
-    fun pair(context: Context, rawUrl: String, token: String) {
+    /**
+     * Comprueba la URL y el token contra el servidor y, si son válidos, los guarda.
+     * [fingerprint]: huella SHA-256 del certificado propio del servidor (viene en el enlace de vinculación).
+     * Devuelve la huella fijada a mano la primera vez (para enseñarla), o null.
+     */
+    fun pair(context: Context, rawUrl: String, token: String, fingerprint: String? = null): String? {
         val url = normalizeUrl(rawUrl)
         val t = token.trim()
         if (t.isEmpty()) throw ApiException("bad_token", 0)
-        val info = get("$url/api/v1/info", t)
+        val old = Net.pin(context)
+        if (!fingerprint.isNullOrBlank()) Net.setPin(context, fingerprint) else Net.install(context)
+        var pinned: String? = null
+        val info = try {
+            get("$url/api/v1/info", t)
+        } catch (e: javax.net.ssl.SSLException) {
+            // certificado propio del servidor: se fija la primera vez (si no vino ya la huella en el enlace)
+            if (!url.startsWith("https", true) || !fingerprint.isNullOrBlank()) { Net.setPin(context, old); throw ApiException("cert", 0) }
+            val fp = runCatching { Net.probe(url) }.getOrNull()
+            if (fp == null) { Net.setPin(context, old); throw ApiException("cert", 0) }
+            Net.setPin(context, fp)
+            pinned = fp
+            try {
+                get("$url/api/v1/info", t)
+            } catch (e2: Exception) {
+                Net.setPin(context, old)
+                throw e2
+            }
+        }
         if (!info.has("version")) throw ApiException("not_sentryeye", 200)
         prefs(context).edit().putString(URL_KEY, url).apply()
         saveToken(context, t)
+        return pinned
     }
 
     fun unlinkTesla(context: Context) {
         prefs(context).edit().remove(URL_KEY).remove(TOKEN).apply()
+        Net.setPin(context, null)
     }
 
     /** Estado actual del coche según SentryEye. */
@@ -247,7 +273,8 @@ object DeviceAuth {
         "bad_url" -> "La dirección del servidor no es válida. Ejemplo: https://tu-dominio.com o, en casa, 192.168.1.50:8787"
         "http_public" -> "Sin https solo se puede conectar por la IP de casa (192.168.x.x). Por Internet usa https://tu-dominio."
         "bad_token" -> "El token no es válido. Cópialo del panel web: Servidor → «Vincular la app» (si lo regeneraste, usa el nuevo)."
-        "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye 1.0.0."
+        "not_sentryeye" -> "En esa dirección no responde un servidor SentryEye 1.0."
+        "cert" -> "No se pudo comprobar el certificado del servidor. Usa el enlace «Vincular la app» del panel (Servidor → paso 9)."
         "tesla_not_linked" -> "Esta app no está vinculada a tu servidor SentryEye."
         "demo" -> "Servidor de demostración: los cambios no se guardan."
         null -> "Sin conexión con el servidor SentryEye. Comprueba tu conexión a Internet y la dirección."
