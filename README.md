@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="descargas">Carpeta de descargas</a>
+  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="descargas">Carpeta de descargas</a> · 💬 <a href="https://web.telegram.org/k/#-5689185342">Grupo de Telegram</a>
 </p>
 
 ---
@@ -27,6 +27,12 @@
 | **2** | 🖥️ **[Servidor](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-servidor-1.0.zip)** | Docker para Synology (Container Manager) y Raspberry Pi. Incluye la carpeta `data` y el asistente de instalación. |
 | **3** | 🚗 **[Raspberry Pi Box Car SentryEye](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/Raspberry-Pi-Box-Car-SentryEye-1.0.zip)** | La Raspberry Pi del coche: memoria USB de la dashcam y el Centinela, y envío de vídeos por 4G/5G o wifi. |
 | **4** | 📱 **[App de Android (APK)](https://github.com/Martinez1874/Sentryeye/raw/main/descargas/SentryEye-1.0.apk)** | Estado del coche y avisos al instante, también con la app cerrada. Android 8 o superior. |
+
+---
+
+## 💬 Comunidad
+
+¿Quieres aportar ideas, mejoras, pruebas o resolver dudas? Únete al **[grupo de Telegram de SentryEye](https://web.telegram.org/k/#-5689185342)**. Todos los que quieran aportar son bienvenidos.
 
 ---
 
