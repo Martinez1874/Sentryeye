@@ -25,6 +25,7 @@ jobs:
       - name: Build APK
         run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
+        continue-on-error: true          # si se acaba el espacio de artefactos, el APK sigue publicándose en la rama
         with:
           name: SentryEye-1.0-apk
           path: app/build/outputs/apk/debug/app-debug.apk
