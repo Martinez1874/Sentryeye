@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="descargas">Carpeta de descargas</a> · 💬 <a href="https://web.telegram.org/k/#-5689185342">Grupo de Telegram</a>
+  🌐 <a href="https://martinez1874.github.io/Sentryeye/"><b>Página de SentryEye</b></a> · 📦 <a href="descargas">Carpeta de descargas</a> · 💬 <a href="https://t.me/bssentryeye">Grupo de Telegram</a>
 </p>
 
 ---
@@ -32,7 +32,7 @@
 
 ## 💬 Comunidad
 
-¿Quieres aportar ideas, mejoras, pruebas o resolver dudas? Únete al **[grupo de Telegram de SentryEye](https://web.telegram.org/k/#-5689185342)**. Todos los que quieran aportar son bienvenidos.
+¿Quieres aportar ideas, mejoras, pruebas o resolver dudas? Únete al **[grupo de Telegram de SentryEye (@bssentryeye)](https://t.me/bssentryeye)**. Todos los que quieran aportar son bienvenidos.
 
 ---
 
